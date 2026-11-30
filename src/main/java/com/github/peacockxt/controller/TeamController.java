@@ -1,8 +1,8 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateTeamRequest;
-import com.github.peacockxt.dto.request.updaterequest_temp.UpdateTeamRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateTeamRequest;
+import com.github.peacockxt.dto.request.updaterequest.UpdateTeamRequest;
 import com.github.peacockxt.dto.response.TeamResponse;
 import com.github.peacockxt.service.team.CreateTeamService;
 import com.github.peacockxt.service.team.DeleteTeamService;

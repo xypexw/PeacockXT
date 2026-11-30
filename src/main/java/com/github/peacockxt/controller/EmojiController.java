@@ -1,12 +1,9 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateEmojiRequest;
 import com.github.peacockxt.dto.response.EmojiResponse;
 import com.github.peacockxt.service.storage.EmojiService;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,23 +15,6 @@ import java.util.List;
 public class EmojiController {
 
     private final EmojiService emojiService;
-
-    @Idempotent
-    @PostMapping
-    public ResponseEntity<Void> createEmoji(
-            @RequestHeader("X-Idempotency-Key") String idempotencyKey,
-            @PathVariable Long teamId,
-            @RequestHeader("X-User-Id") Long userId,
-            @Valid @RequestBody CreateEmojiRequest request
-    ) {
-        emojiService.createEmoji(
-                teamId,
-                userId,
-                request.getEmojiName(),
-                request.getObjectKey()
-        );
-        return ResponseEntity.status(HttpStatus.CREATED).build();
-    }
 
     @Idempotent
     @DeleteMapping("/{emojiName}")

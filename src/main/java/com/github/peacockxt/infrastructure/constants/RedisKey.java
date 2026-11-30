@@ -46,6 +46,9 @@ public enum RedisKey {
     POST_COMMENT_INDEX("peacockxt:post:%s:comment_index", DataType.ZSET, Duration.ofDays(3)),
     COMMENT_DATA("peacockxt:comment:%s", DataType.VALUE, Duration.ofDays(7)),
 
+    // STORAGE UPLOAD TICKET
+    UPLOAD_TICKET("peacockxt:upload:ticket:%s", DataType.VALUE, Duration.ofMinutes(35)),
+
     // TICKET
     WS_TICKET("peacockxt:ws_ticket:%s", DataType.VALUE, Duration.ofSeconds(30));
 

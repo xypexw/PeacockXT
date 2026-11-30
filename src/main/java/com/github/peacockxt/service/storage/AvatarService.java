@@ -1,6 +1,7 @@
 package com.github.peacockxt.service.storage;
 
 import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.storage.PublicStorageUploader;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.customexception.BusinessLogicException;
 import com.github.peacockxt.repository.implementation.UserRepository;
@@ -17,9 +18,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Slf4j
 public class AvatarService {
 
+    private static final String AVATAR_KEY_PREFIX = "avatars/";
+
     private final UserRepository userRepository;
     private final UserSessionRedisDao userSessionRedisDao;
     private final RedisRetryManager redisRetryManager;
+    private final PublicStorageUploader publicStorageUploader;
 
     @Transactional
     public void updateAvatarLink(String objectName, Long userId) {
@@ -27,10 +31,14 @@ public class AvatarService {
         if (user == null) {
             throw new BusinessLogicException("User does not exist");
         }
+        String oldAvatarUrl = user.getAvatarUrl();
         user.setAvatarUrl(objectName);
         userRepository.save(user);
 
-        executeAfterCommit(() -> userSessionRedisDao.deleteUserProfile(userId));
+        executeAfterCommit(() -> {
+            userSessionRedisDao.deleteUserProfile(userId);
+            deleteOldAvatarObject(oldAvatarUrl, objectName);
+        });
     }
 
     @Transactional
@@ -39,10 +47,23 @@ public class AvatarService {
         if (user == null) {
             throw new BusinessLogicException("User does not exist");
         }
+        String oldAvatarUrl = user.getAvatarUrl();
         user.setAvatarUrl("");
         userRepository.save(user);
 
-        executeAfterCommit(() -> userSessionRedisDao.deleteUserProfile(userId));
+        executeAfterCommit(() -> {
+            userSessionRedisDao.deleteUserProfile(userId);
+            deleteOldAvatarObject(oldAvatarUrl, null);
+        });
+    }
+
+    private void deleteOldAvatarObject(String oldAvatarUrl, String newAvatarUrl) {
+        if (oldAvatarUrl != null
+                && !oldAvatarUrl.isBlank()
+                && !oldAvatarUrl.equals(newAvatarUrl)
+                && oldAvatarUrl.startsWith(AVATAR_KEY_PREFIX)) {
+            publicStorageUploader.deleteObject(oldAvatarUrl);
+        }
     }
 
     private void executeAfterCommit(Runnable task) {

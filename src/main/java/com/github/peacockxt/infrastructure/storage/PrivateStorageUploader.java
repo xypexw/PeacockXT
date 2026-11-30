@@ -1,109 +1,143 @@
 package com.github.peacockxt.infrastructure.storage;
 
+import com.github.peacockxt.models.customexception.BusinessLogicException;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
+import io.minio.RemoveObjectArgs;
 import io.minio.http.Method;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.ZonedDateTime;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 @Component
+@Slf4j
 public class PrivateStorageUploader {
 
+    private static final String CONTENT_TYPE_FIELD = "Content-Type";
     private static final String OBJECT_KEY_FIELD = "key";
     private static final String UPLOAD_URL_FIELD = "uploadUrl";
-    private static final String META_DATA_FIELD = "x-amz-meta-type";
+    private static final String META_TYPE_FIELD = "x-amz-meta-type";
+    private static final String META_TICKET_FIELD = "x-amz-meta-ticket";
 
-    // 10 minutes
     private static final int POLICY_EXPIRATION_MINUTES = 10;
     private static final int DOWNLOAD_URL_EXPIRATION_MINUTES = 10;
-    private static final int DELETE_URL_EXPIRATION_MINUTES = 10;
 
-    // 50 MB
     private static final long MIN_FILE_SIZE = 1L;
-    private static final long MAX_FILE_SIZE = 50L * 1024 * 1024; // 50MB
+    private static final long MAX_FILE_SIZE = 50L * 1024 * 1024; // 50 MB
+
+    private static final Set<String> BLOCKED_CONTENT_TYPES = Set.of(
+            "text/html",
+            "application/xhtml+xml",
+            "image/svg+xml",
+            "application/javascript",
+            "text/javascript",
+            "application/x-javascript",
+            "text/ecmascript",
+            "application/ecmascript"
+    );
 
     private final MinioClient minioClient;
 
+    @Getter
     @Value("${minio.private.bucket-name}")
     private String bucketName;
 
     @Value("${minio.endpoint}")
     private String minioEndpoint;
 
+    @Value("${minio.public-base-url:}")
+    private String publicBaseUrl;
+
     public PrivateStorageUploader(MinioClient minioClient) {
         this.minioClient = minioClient;
     }
 
     /**
-     * Generates a batch of Presigned Download URLs using parallelStream()
-     * to optimize CPU performance when handling large volumes.
-     *
-     * @param objectNames List of object names to generate URLs for.
-     * @return Map<ObjectName, PresignedUrl>
+     * Generates a batch of presigned GET URLs sequentially (local HMAC signing; avoids common ForkJoinPool).
      */
     public Map<String, String> getBatchDownloadUrls(List<String> objectNames) {
         if (objectNames == null || objectNames.isEmpty()) {
             return Collections.emptyMap();
         }
 
-        Map<String, String> resultMap = new ConcurrentHashMap<>(objectNames.size());
-
-        // Leverage multicore CPU parallelism for faster cryptographic signature generation
-        objectNames.parallelStream().forEach(objectName -> {
+        Map<String, String> resultMap = new LinkedHashMap<>(objectNames.size());
+        for (String objectName : objectNames) {
+            if (objectName == null || objectName.isBlank()) {
+                continue;
+            }
             try {
-                String url = getDownloadUrl(objectName);
-                resultMap.put(objectName, url);
+                resultMap.put(objectName, getDownloadUrl(objectName));
             } catch (Exception e) {
-                // If a single key fails, log and assign an empty string or skip without failing the entire batch
+                log.warn("Failed to generate download URL for [{}]: {}", objectName, e.getMessage());
                 resultMap.put(objectName, "");
             }
-        });
-
+        }
         return resultMap;
     }
 
     /**
-     * Generates an upload policy.
-     * Allows uploading any file type within size constraints.
+     * Generates a locked PostPolicy formData payload for private attachments (max 50 MB).
      */
-    public Map<String, String> getUploadPolicy(String objectName) {
+    public Map<String, String> getUploadPolicy(String objectKey, String metaType, String ticketId, String contentType) {
+        String normalizedContentType = validateAndNormalizeContentType(contentType);
         try {
-            PostPolicy policy = buildUploadPolicy(objectName);
-            Map<String, String> formData = minioClient.getPresignedPostFormData(policy);
-            formData.put(UPLOAD_URL_FIELD, minioEndpoint + "/" + bucketName);
+            PostPolicy policy = buildUploadPolicy(objectKey, metaType, ticketId, normalizedContentType);
+            Map<String, String> formData = new LinkedHashMap<>(minioClient.getPresignedPostFormData(policy));
+            formData.put(OBJECT_KEY_FIELD, objectKey);
+            formData.put(CONTENT_TYPE_FIELD, normalizedContentType);
+            formData.put(META_TYPE_FIELD, metaType);
+            formData.put(META_TICKET_FIELD, ticketId);
+            formData.put(UPLOAD_URL_FIELD, normalizeBaseUrl(publicBaseUrl) + "/" + bucketName);
             return formData;
-
         } catch (Exception exception) {
-            throw new RuntimeException("Failed to generate upload policy: " + exception.getMessage(), exception);
+            throw new RuntimeException("Failed to generate private upload policy: " + exception.getMessage(), exception);
         }
     }
 
-    private PostPolicy buildUploadPolicy(String objectName) {
+    private String validateAndNormalizeContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            throw new BusinessLogicException("contentType is required");
+        }
+        String normalized = contentType.trim().toLowerCase(Locale.ROOT);
+        int semicolonIdx = normalized.indexOf(';');
+        if (semicolonIdx > 0) {
+            normalized = normalized.substring(0, semicolonIdx).trim();
+        }
+        if (!normalized.contains("/") || BLOCKED_CONTENT_TYPES.contains(normalized)) {
+            throw new BusinessLogicException("Content-Type is invalid or blocked for security reasons: " + contentType);
+        }
+        return normalized;
+    }
+
+    private PostPolicy buildUploadPolicy(String objectKey, String metaType, String ticketId, String contentType) {
         ZonedDateTime expiration = ZonedDateTime.now().plusMinutes(POLICY_EXPIRATION_MINUTES);
         PostPolicy policy = new PostPolicy(bucketName, expiration);
-        // Only allow uploads targeting this specific object
-        policy.addStartsWithCondition(META_DATA_FIELD, "");
-        policy.addEqualsCondition(OBJECT_KEY_FIELD, objectName);
-        // Apply file size limits
+        policy.addEqualsCondition(OBJECT_KEY_FIELD, objectKey);
+        policy.addEqualsCondition(CONTENT_TYPE_FIELD, contentType);
+        policy.addEqualsCondition(META_TYPE_FIELD, metaType);
+        policy.addEqualsCondition(META_TICKET_FIELD, ticketId);
         policy.addContentLengthRangeCondition(MIN_FILE_SIZE, MAX_FILE_SIZE);
         return policy;
     }
 
     /**
-     * Generates a temporary download URL.
+     * Generates a temporary presigned GET URL routed via APISIX (/peacock-bucket-private/...).
      * Expires after 10 minutes.
      */
     public String getDownloadUrl(String objectName) {
         try {
-            return minioClient.getPresignedObjectUrl(
+            String rawUrl = minioClient.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
                             .method(Method.GET)
                             .bucket(bucketName)
@@ -111,28 +145,49 @@ public class PrivateStorageUploader {
                             .expiry(DOWNLOAD_URL_EXPIRATION_MINUTES, TimeUnit.MINUTES)
                             .build()
             );
+            return rewriteToPublicBaseUrl(rawUrl);
         } catch (Exception exception) {
             throw new RuntimeException("Failed to generate download URL: " + exception.getMessage(), exception);
         }
     }
 
     /**
-     * Generates a temporary delete URL using the DELETE HTTP method.
-     * Expires after 10 minutes.
+     * Internal backend-only cleanup for rejected or orphaned private uploads.
      */
-    public String getDeleteUrl(String objectName) {
+    public void deleteObject(String objectKey) {
+        if (objectKey == null || objectKey.isBlank()) {
+            return;
+        }
         try {
-            return minioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.DELETE)
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
                             .bucket(bucketName)
-                            .object(objectName)
-                            .expiry(DELETE_URL_EXPIRATION_MINUTES, TimeUnit.MINUTES)
+                            .object(objectKey)
                             .build()
             );
-        } catch (Exception exception) {
-            throw new RuntimeException("Failed to generate delete URL: " + exception.getMessage(), exception);
+            log.debug("Deleted object from private bucket [{}]: {}", bucketName, objectKey);
+        } catch (Exception e) {
+            log.warn("Failed to delete object [{}] from private bucket [{}]: {}", objectKey, bucketName, e.getMessage());
         }
     }
 
+    private String rewriteToPublicBaseUrl(String rawUrl) {
+        String internalBase = normalizeBaseUrl(minioEndpoint);
+        String targetBase = normalizeBaseUrl(publicBaseUrl);
+        if (!internalBase.isEmpty() && rawUrl.startsWith(internalBase)) {
+            return targetBase + rawUrl.substring(internalBase.length());
+        }
+        return rawUrl;
+    }
+
+    private static String normalizeBaseUrl(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return "";
+        }
+        String trimmed = baseUrl.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
 }

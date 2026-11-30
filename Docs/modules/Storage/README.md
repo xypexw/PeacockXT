@@ -1,0 +1,120 @@
+# Module: Object Storage & MinIO Webhook (`storage`)
+
+> **Scope:** Zero-Trust direct browser/mobile uploads to MinIO (Silo) using locked `PostPolicy` signatures, single-use Redis upload tickets, authenticated MinIO PutObject webhook persistence, internal old-asset cleanup, and IDOR-protected private downloads.
+
+---
+
+## 1. Component Map
+
+| Layer | Class / File | Responsibility |
+| :--- | :--- | :--- |
+| Controllers | `controller/PublicStorageController.java`, `controller/PrivateStorageController.java` | Issuing locked `PostPolicy` + upload ticket; serving public/presigned-GET download URLs |
+| Webhook Ctrl | `controller/MinioWebhookController.java` | Constant-time `Bearer` secret authentication on `POST /api/minio/webhook` |
+| Webhook Service | `service/storage/MinioWebhookService.java` | Atomic `GETDEL` ticket verification, domain service dispatch, junk/failed-upload cleanup |
+| Uploaders | `infrastructure/storage/PublicStorageUploader.java`, `PrivateStorageUploader.java` | Local HMAC-SHA256 `PostPolicy` generation, presigned GET rewriting, internal `removeObject` |
+| Domain Cleanup | `service/storage/AvatarService.java`, `service/storage/EmojiService.java` | Evicts cache & deletes superseded `avatars/{userId}/*` or `emojis/{teamId}/*` files after commit |
+| Config | `configuration/MinioConfig.java`, `Sparkle/deployment/apisix/apisix.yaml`, `docker-compose.yml` | Pinning region `us-east-1`, APISIX bucket proxy (`pass_host: rewrite`), webhook token |
+| Constants | `infrastructure/constants/RedisKey.java` | `UPLOAD_TICKET("peacockxt:upload:ticket:%s", DataType.VALUE, 35m)` |
+
+---
+
+## 2. Bucket Isolation & Upload Constraints
+
+| Bucket | Route Prefix (APISIX) | Allowed Types | Allowed MIME | Max Size | Download Mechanism |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| `peacock-bucket-public` | `/peacock-bucket-public/*` | `USER_AVATAR`, `SERVER_EMOJI` | **Strictly `image/webp` only** | `5 MB` (avatar), `1 MB` (emoji) | Stable public URL (anonymous download) |
+| `peacock-bucket-private` | `/peacock-bucket-private/*` | `MESSAGE_FILE`, `DM_FILE`, `COMMENT_FILE` | Any safe non-XSS MIME *(blocks HTML, JS, SVG)* | `50 MB` | IDOR-checked temporary Presigned `GET` (10 min) |
+
+---
+
+## 3. REST API Contract
+
+### 3.1 Public Storage (`/api/v1/public-storage`)
+
+| Method | Path | Headers | Request / Query | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/public-storage/upload-policy` | `X-User-Id` | `{ "type": "USER_AVATAR" \| "SERVER_EMOJI", "teamId"?, "emojiName"? }` | `200 OK` -> `Map<String, String>` (`PostPolicy` form fields + `uploadUrl`) |
+| `GET` | `/api/v1/public-storage/download-url` | `X-User-Id` | `?objectName=avatars/123/uuid.webp` | `200 OK` -> `{ "url": "/peacock-bucket-public/..." }` |
+
+### 3.2 Private Storage (`/api/v1/private-storage`)
+
+| Method | Path | Headers | Request / Query | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/private-storage/upload-policy` | `X-User-Id`, `X-Membership-Id` *(for channel/comment)* | `{ "type": "MESSAGE_FILE" \| "DM_FILE" \| "COMMENT_FILE", "fileName", "contentType", "channelId"?, "sessionId"?, "postId"?, "replyToId"?, "caption"? }` | `200 OK` -> `Map<String, String>` (`PostPolicy` form fields + `uploadUrl`) |
+| `GET` | `/api/v1/private-storage/download-url` | `X-User-Id`, `X-Membership-Id` *(for channel/post)* | `?objectName=channels/10/uuid_reportX.pdf` | `200 OK` -> `{ "url": "/peacock-bucket-private/...?X-Amz-..." }` |
+| `POST` | `/api/v1/private-storage/batch-download-urls` | `X-User-Id`, `X-Membership-Id` | `BatchDownloadRequest(objectNames)` (max **100** unique keys) | `200 OK` -> `Map<objectName, presignedUrl>` |
+
+### 3.3 Internal Webhook (`/api/minio/webhook`)
+- **Gateway Access:** Blocked (`403`) at APISIX Route 0 (`deny-internal-route`); reachable only internally by `minio:9000` -> `http://peacock-app:8080/api/minio/webhook`.
+- **Auth:** Requires `Authorization: Bearer ${MINIO_WEBHOOK_SECRET}` verified in constant time.
+
+---
+
+## 4. Zero-Trust End-to-End Flow
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as APISIX (Port 9080)
+    participant S as StorageController
+    participant R as Redis (UPLOAD_TICKET)
+    participant M as MinIO (Silo :9000)
+    participant W as MinioWebhookService
+    participant D as Domain Services -> MySQL/Redis/RabbitMQ
+
+    C->>A: POST /api/v1/{public|private}-storage/upload-policy (+ Bearer JWT)
+    A->>S: Inject X-User-Id (strip X-User-Role)
+    S->>S: Check RBAC/Policy + issue UUID ticketId & scoped objectKey
+    S->>R: SET peacockxt:upload:ticket:{ticketId} (TTL 15m/35m)
+    S-->>C: Return PostPolicy formData (key, Content-Type, x-amz-meta-type, x-amz-meta-ticket, policy, signature, uploadUrl)
+    C->>A: POST /peacock-bucket-{public|private} (multipart/form-data + file)
+    A->>M: Proxy (pass_host: rewrite -> minio:9000)
+    Note over M: MinIO rejects any tampered key/ticket/type/MIME/size with 403
+    M-->>C: 204 No Content
+    M->>W: Internal POST /api/minio/webhook (+ Bearer secret)
+    W->>R: Atomic GETDEL peacockxt:upload:ticket:{ticketId}
+    alt Missing ticket or bucket/key/type mismatch
+        W->>M: removeObject(actualBucket, objectKey)
+    else Valid ticket
+        W->>D: Update MySQL + Redis Cache + RabbitMQ/WS push
+        alt Downstream domain failure
+            W->>M: removeObject(actualBucket, objectKey)
+        end
+    end
+```
+
+---
+
+## 5. Private Attachment `content` Format in MySQL (`TEXT`)
+
+When MinIO fires the webhook for `MESSAGE_FILE`, `DM_FILE`, or `COMMENT_FILE`, `MinioWebhookService.buildFileContentJson` serializes a JSON string matching the client's structured `content` contract and stores it directly inside the `message.content`, `direct_message.content`, or `comment.content` MySQL `TEXT` column:
+
+- **Logical JSON schema stored in `content`:**
+  ```json
+  {
+    "type": "pdf",
+    "contentPayload": "reportX.pdf",
+    "fileKey": "channels/7650002000001/9b1deb4d_reportX.pdf",
+    "fileName": "reportX.pdf",
+    "mimeType": "application/pdf",
+    "fileSize": 245812
+  }
+  ```
+- **Resolved `type` values:** `"pdf"` (`application/pdf`), `"image"` (`image/*`), `"video"` (`video/*`), `"audio"` (`audio/*`), or `"file"` (fallback).
+- **`contentPayload`:** Uses `caption` if provided by the user in `PrivateUploadPolicyRequest`, otherwise defaults to the sanitized `fileName` (e.g. `"reportX.pdf"`).
+- **In SQL dumps (`Database.sql`),** the JSON string column is escaped as:
+  `'{\"type\":\"pdf\",\"contentPayload\":\"reportX.pdf\",\"fileKey\":\"...\",\"fileName\":\"reportX.pdf\",\"mimeType\":\"application/pdf\",\"fileSize\":245812}'`
+
+---
+
+## 6. Download Authorization & Cleanup Guarantees
+
+- **Private Downloads (`PrivateStorageController.validateCanDownloadObject`):**
+  Every `objectName` is parsed into `{scopeType}/{scopeId}/{file}` (rejecting `..`, `\`, leading `/`):
+  - `channels/{channelId}/...` -> checks `membership.userId == X-User-Id` + `MessagePolicy.validateCanReadMessage(channelId, membershipId)`
+  - `sessions/{sessionId}/...` -> checks `userId` is `connectorId` or `receiverId` of `PrivateSession`
+  - `posts/{postId}/...` -> checks `CommentPolicy.validateReadComment(userId, post.teamId, membership, post)`
+- **Old-Object Deletion (`AvatarService`, `EmojiService`):**
+  - Updating or deleting a user avatar deletes the previous `avatars/{userId}/*` object from MinIO inside `afterCommit()` (seeded root assets like `default_avatar.webp` are never deleted).
+  - Soft-deleting a custom emoji deletes its `emojis/{teamId}/*` object from MinIO inside `afterCommit()` (preserving root seeded icons).
+- **Seed Protection:** `minio-init` finishes `mc mirror` on `peacock-bucket-public` *before* registering `mc event add`, and `MinioWebhookService` additionally skips ticketless root-level keys in `peacock-bucket-public`.

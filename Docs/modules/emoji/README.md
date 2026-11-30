@@ -1,0 +1,77 @@
+# Module: Custom Emoji (`emoji`)
+
+> **Scope:** Team-scoped custom emoji reads/deletions, Redis Hash caching, MinIO object cleanup on deletion, and realtime team broadcasts.
+> **Emoji Uploads:** Zero-Trust WebP emoji creation is initiated via [PublicStorageController](../storage/README.md) (`POST /api/v1/public-storage/upload-policy` with `type="SERVER_EMOJI"`, max 1 MB, `image/webp` only) and committed exclusively by `MinioWebhookService` upon MinIO upload (`POST /api/v1/teams/{teamId}/emojis` has been removed).
+
+---
+
+## 1. Component Map
+
+| Layer | Class / File | Responsibility |
+| :--- | :--- | :--- |
+| Controller | `controller/EmojiController.java` | `/api/v1/teams/{teamId}/emojis` endpoints |
+| Service | `service/storage/EmojiService.java` | `createEmoji`, `deleteEmoji`, `getAllCustomEmojisOfTeam` |
+| Providers | `TeamProvider`, `UserProvider`, `MembershipProvider` | Team/user existence and membership verification |
+| Cache DAO | `infrastructure/cache/EmojiRedisDao.java` | Per-team Redis `HASH` (`TEAM_EMOJIS`) |
+| Cache Model | `infrastructure/cache/models/CacheCustomEmoji.java` | 1:1 flat mirror of `custom_emoji` table |
+| Repository | `repository/implementation/CustomEmojiRepository.java` | `getCustomEmojiByTeamIdAndEmojiName`, `getCustomEmojisByTeamId` |
+| Entity | `models/CustomEmoji.java` | MySQL `custom_emoji`: `UNIQUE uk_team_emoji_name (team_id, emoji_name)`, `KEY idx_team_emoji (team_id, emoji_name)` |
+
+---
+
+## 2. REST API Contract
+
+Base path: `/api/v1/teams/{teamId}/emojis`
+
+| Method | Path | `@Idempotent` | Required Headers | Request | Response |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `GET` | `/api/v1/teams/{teamId}/emojis` | No | `X-User-Id` | — | `200 OK` -> `List<EmojiResponse>` |
+| `DELETE` | `/api/v1/teams/{teamId}/emojis/{emojiName}` | **Yes** | `X-Idempotency-Key`, `X-User-Id` | — | `204 No Content` |
+
+---
+
+## 3. Redis Keys & Cache Strategy (`EmojiRedisDao`)
+
+| `RedisKey` | Pattern | Type | Hash Field -> Value | Base TTL |
+| :--- | :--- | :--- | :--- | :--- |
+| `TEAM_EMOJIS` | `peacockxt:team:{teamId}:emojis` | `HASH` | `emojiName` -> `CacheCustomEmoji` (`customEmojiRedisTemplate`) | `7 days` (+ jitter) |
+
+---
+
+## 4. Internal Execution Flows
+
+### 4.1 List All Team Emojis (`EmojiService.getAllCustomEmojisOfTeam`)
+1. Validates `teamProvider.hasTeam(teamId)`, `userProvider.hasUser(userId)`, and verifies caller belongs to team via O(1) `membershipProvider.getMembershipByUserAndTeam(userId, teamId) != null`.
+2. Reads `emojiRedisDao.getAllEmojis(teamId)` (`HGETALL`).
+   - If non-empty -> filters out any `DELETED` entries and returns `List<EmojiResponse>`.
+3. On cache miss: queries `customEmojiRepository.getCustomEmojisByTeamId(teamId, "DEFAULT")`, maps to `CacheCustomEmoji`, populates Redis via `emojiRedisDao.setAllEmoji(teamId, cacheEmojis)` (`HSET` + `EXPIRE`), and returns responses.
+
+### 4.2 Create Custom Emoji (Webhook-Driven via `MinioWebhookService` -> `EmojiService.createEmoji`)
+1. Client requests a locked `image/webp` (max 1 MB) `PostPolicy` from `POST /api/v1/public-storage/upload-policy` with `type="SERVER_EMOJI"`, `teamId`, and `emojiName` (checked upfront for team membership `!= "READER"` and uniqueness).
+2. After the client POSTs the WebP image to `/peacock-bucket-public`, MinIO triggers `MinioWebhookService`, which validates the ticket and invokes `emojiService.createEmoji(teamId, userId, name, objectKey)`:
+   - Persists `CustomEmoji(emojiId=snowflake, teamId, emojiName, imageUrl=objectKey, status="DEFAULT")` in MySQL (`uk_team_emoji_name`).
+   - Dispatches `CREATE_EMOJI` to `/topic/team.{teamId}` (`afterCommit()`).
+   - Calls `emojiRedisDao.saveEmoji(teamId, cacheEmoji)` if `TEAM_EMOJIS` hash exists (`afterCommit()`).
+   - If persistence throws (e.g., duplicate race), `MinioWebhookService` removes the uploaded WebP object from MinIO.
+
+### 4.3 Delete Custom Emoji (`EmojiService.deleteEmoji`)
+1. Validates team, user, and looks up `getCustomEmojiByTeamIdAndEmojiName(teamId, emojiName)`.
+2. Captures `oldImageUrl`, sets `status = "DELETED"`, and saves to MySQL.
+3. Dispatches `DELETE_EMOJI` to `/topic/team.{teamId}` (fires `afterCommit()`).
+4. On `afterCommit()`: removes `emojiName` from `TEAM_EMOJIS` hash (`HDEL` via `safeInvalidate`) and deletes `oldImageUrl` from MinIO via `publicStorageUploader.deleteObject(oldImageUrl)` if `oldImageUrl.startsWith("emojis/")`.
+
+---
+
+## 5. Realtime Event Contract (RabbitMQ / WebSocket)
+
+| Method | Event Type | Destination | Payload (`EmojiPayload`) |
+| :--- | :--- | :--- | :--- |
+| `createEmoji` | `CREATE_EMOJI` | `/topic/team.{teamId}` | `emojiId`, `imageUrl`, `status="DEFAULT"` |
+| `deleteEmoji` | `DELETE_EMOJI` | `/topic/team.{teamId}` | `emojiId`, `status="DELETED"` |
+
+---
+
+## 6. Known Caveats & Invariants
+
+- Because `uk_team_emoji_name (team_id, emoji_name)` spans all rows including `status = "DELETED"`, re-creating a soft-deleted emoji with the same `emojiName` in the same team will violate the unique constraint until the deleted row is purged or reused.
+- `EmojiRedisDao.saveEmoji` uses two separate commands (`hasKey` + `put`) rather than an atomic Lua script.

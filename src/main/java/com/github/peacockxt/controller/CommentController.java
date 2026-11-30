@@ -1,8 +1,8 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateCommentRequest;
-import com.github.peacockxt.dto.request.updaterequest_temp.UpdateCommentRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateCommentRequest;
+import com.github.peacockxt.dto.request.updaterequest.UpdateCommentRequest;
 import com.github.peacockxt.dto.response.CommentResponse;
 import com.github.peacockxt.service.comment.CreateCommentService;
 import com.github.peacockxt.service.comment.DeleteCommentService;

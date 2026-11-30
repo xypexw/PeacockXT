@@ -1,8 +1,8 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateChannelRequest;
-import com.github.peacockxt.dto.request.updaterequest_temp.UpdateChannelRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateChannelRequest;
+import com.github.peacockxt.dto.request.updaterequest.UpdateChannelRequest;
 import com.github.peacockxt.dto.response.ChannelResponse;
 import com.github.peacockxt.service.channel.CreateChannelService;
 import com.github.peacockxt.service.channel.DeleteChannelService;

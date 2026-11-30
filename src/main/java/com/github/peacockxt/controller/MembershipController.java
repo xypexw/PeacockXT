@@ -1,8 +1,8 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateMembershipRequest;
-import com.github.peacockxt.dto.request.updaterequest_temp.UpdateMembershipRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateMembershipRequest;
+import com.github.peacockxt.dto.request.updaterequest.UpdateMembershipRequest;
 import com.github.peacockxt.dto.response.MembershipResponse;
 import com.github.peacockxt.service.membership.CreateMembershipService;
 import com.github.peacockxt.service.membership.DeleteMembershipService;

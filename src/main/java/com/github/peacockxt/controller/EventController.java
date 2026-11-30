@@ -1,7 +1,7 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateEventRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateEventRequest;
 import com.github.peacockxt.dto.response.EventResponse;
 import com.github.peacockxt.service.event.CreateEventService;
 import com.github.peacockxt.service.event.DeleteEventService;

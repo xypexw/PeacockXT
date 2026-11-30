@@ -1,89 +1,120 @@
 package com.github.peacockxt.infrastructure.storage;
 
+import com.github.peacockxt.models.customexception.BusinessLogicException;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
+import io.minio.RemoveObjectArgs;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import io.minio.GetPresignedObjectUrlArgs;
-import io.minio.http.Method;
-import java.util.concurrent.TimeUnit;
 
 import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Component
+@Slf4j
 public class PublicStorageUploader {
+
+    public static final String ALLOWED_CONTENT_TYPE = "image/webp";
+    public static final long AVATAR_MAX_FILE_SIZE = 5L * 1024 * 1024; // 5 MB
+    public static final long EMOJI_MAX_FILE_SIZE = 1024L * 1024;      // 1 MB
 
     private static final String CONTENT_TYPE_FIELD = "Content-Type";
     private static final String OBJECT_KEY_FIELD = "key";
     private static final String UPLOAD_URL_FIELD = "uploadUrl";
-    private static final String META_DATA_FIELD = "x-amz-meta-type";
-    private static final String ALLOWED_CONTENT_TYPE = "image/webp";
+    private static final String META_TYPE_FIELD = "x-amz-meta-type";
+    private static final String META_TICKET_FIELD = "x-amz-meta-ticket";
     private static final int POLICY_EXPIRATION_MINUTES = 30;
     private static final long MIN_FILE_SIZE = 1L;
-    private static final long MAX_FILE_SIZE = 1024 * 1024; // 1 MB
 
     private final MinioClient minioClient;
 
     @Value("${minio.public.bucket-name}")
     private String bucketName;
 
-    @Value("${minio.endpoint}")
-    private String minioEndpoint;
+    @Value("${minio.public-base-url:}")
+    private String publicBaseUrl;
 
     public PublicStorageUploader(MinioClient minioClient) {
         this.minioClient = minioClient;
     }
 
-    public Map<String, String> getUploadPolicy(String objectName) {
+    public String getBucketName() {
+        return bucketName;
+    }
+
+    /**
+     * Generates a strictly locked PostPolicy formData payload for WebP uploads to the public bucket.
+     */
+    public Map<String, String> getUploadPolicy(String objectKey, String metaType, String ticketId, long maxFileSize) {
         try {
-            PostPolicy policy = buildUploadPolicy(objectName);
-            Map<String, String> formData = minioClient.getPresignedPostFormData(policy);
-            formData.put(UPLOAD_URL_FIELD, minioEndpoint + "/" + bucketName);
+            PostPolicy policy = buildUploadPolicy(objectKey, metaType, ticketId, maxFileSize);
+            Map<String, String> formData = new LinkedHashMap<>(minioClient.getPresignedPostFormData(policy));
+            formData.put(OBJECT_KEY_FIELD, objectKey);
+            formData.put(CONTENT_TYPE_FIELD, ALLOWED_CONTENT_TYPE);
+            formData.put(META_TYPE_FIELD, metaType);
+            formData.put(META_TICKET_FIELD, ticketId);
+            formData.put(UPLOAD_URL_FIELD, normalizeBaseUrl(publicBaseUrl) + "/" + bucketName);
             return formData;
         } catch (Exception exception) {
-            throw new RuntimeException("Failed to generate upload policy: " + exception.getMessage());
+            throw new RuntimeException("Failed to generate public upload policy: " + exception.getMessage(), exception);
         }
     }
 
-    private PostPolicy buildUploadPolicy(String objectName) {
+    private PostPolicy buildUploadPolicy(String objectKey, String metaType, String ticketId, long maxFileSize) {
         ZonedDateTime expiration = ZonedDateTime.now().plusMinutes(POLICY_EXPIRATION_MINUTES);
         PostPolicy policy = new PostPolicy(bucketName, expiration);
-        policy.addStartsWithCondition(META_DATA_FIELD, "");
-        policy.addEqualsCondition(OBJECT_KEY_FIELD, objectName);
+        policy.addEqualsCondition(OBJECT_KEY_FIELD, objectKey);
         policy.addEqualsCondition(CONTENT_TYPE_FIELD, ALLOWED_CONTENT_TYPE);
-        policy.addContentLengthRangeCondition(MIN_FILE_SIZE, MAX_FILE_SIZE);
+        policy.addEqualsCondition(META_TYPE_FIELD, metaType);
+        policy.addEqualsCondition(META_TICKET_FIELD, ticketId);
+        policy.addContentLengthRangeCondition(MIN_FILE_SIZE, maxFileSize);
         return policy;
     }
 
+    /**
+     * Returns a stable public URL routed via APISIX (no 1-hour presigned expiration).
+     */
     public String getDownloadUrl(String objectName) {
+        if (objectName == null || objectName.isBlank() || objectName.contains("..") || objectName.contains("\\")) {
+            throw new BusinessLogicException("Invalid objectName");
+        }
+        String cleanKey = objectName.startsWith("/") ? objectName.substring(1) : objectName;
+        if (cleanKey.isBlank()) {
+            throw new BusinessLogicException("Invalid objectName");
+        }
+        return normalizeBaseUrl(publicBaseUrl) + "/" + bucketName + "/" + cleanKey;
+    }
+
+    /**
+     * Internal backend-only cleanup for superseded or deleted public assets.
+     */
+    public void deleteObject(String objectKey) {
+        if (objectKey == null || objectKey.isBlank()) {
+            return;
+        }
         try {
-            return minioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.GET)
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
                             .bucket(bucketName)
-                            .object(objectName)
-                            .expiry(1, TimeUnit.HOURS)
+                            .object(objectKey)
                             .build()
             );
-        } catch (Exception exception) {
-            throw new RuntimeException("Failed to generate download URL: " + exception.getMessage());
+            log.debug("Deleted object from public bucket [{}]: {}", bucketName, objectKey);
+        } catch (Exception e) {
+            log.warn("Failed to delete object [{}] from public bucket [{}]: {}", objectKey, bucketName, e.getMessage());
         }
     }
 
-    public String getDeleteUrl(String objectName) {
-        try {
-            return minioClient.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.DELETE)
-                            .bucket(bucketName)
-                            .object(objectName)
-                            .expiry(POLICY_EXPIRATION_MINUTES, TimeUnit.MINUTES)
-                            .build()
-            );
-        } catch (Exception exception) {
-            throw new RuntimeException("Failed to generate delete URL: " + exception.getMessage());
+    private static String normalizeBaseUrl(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return "";
         }
+        String trimmed = baseUrl.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
     }
-
 }

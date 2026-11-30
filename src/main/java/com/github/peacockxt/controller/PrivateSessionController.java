@@ -1,7 +1,7 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreatePrivateSessionRequest;
+import com.github.peacockxt.dto.request.createrequest.CreatePrivateSessionRequest;
 import com.github.peacockxt.dto.response.PrivateSessionResponse;
 import com.github.peacockxt.service.privatesession.CreatePrivateSession;
 import com.github.peacockxt.service.privatesession.ReadPrivateSession;

@@ -1,8 +1,8 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.dto.request.createrequest_temp.CreateDirectMessageRequest;
-import com.github.peacockxt.dto.request.updaterequest_temp.UpdateDirectMessageRequest;
+import com.github.peacockxt.dto.request.createrequest.CreateDirectMessageRequest;
+import com.github.peacockxt.dto.request.updaterequest.UpdateDirectMessageRequest;
 import com.github.peacockxt.dto.response.DirectMessageResponse;
 import com.github.peacockxt.service.directmessage.CreateDirectMessageService;
 import com.github.peacockxt.service.directmessage.DeleteDirectMessageService;

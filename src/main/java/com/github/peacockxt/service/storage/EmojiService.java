@@ -7,6 +7,7 @@ import com.github.peacockxt.infrastructure.cache.EmojiRedisDao;
 import com.github.peacockxt.infrastructure.cache.models.CacheCustomEmoji;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
+import com.github.peacockxt.infrastructure.storage.PublicStorageUploader;
 import com.github.peacockxt.models.CustomEmoji;
 import com.github.peacockxt.models.customexception.BusinessLogicException;
 import com.github.peacockxt.repository.implementation.CustomEmojiRepository;
@@ -41,6 +42,7 @@ public class EmojiService {
     private final MembershipProvider membershipProvider;
     private final RedisRetryManager redisRetryManager;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
+    private final PublicStorageUploader publicStorageUploader;
     private final String DEFAULT_STATUS = "DEFAULT";
     private final String DELETED_STATUS = "DELETED";
     private final String CREATE_EVENT = "CREATE_EMOJI";
@@ -88,6 +90,7 @@ public class EmojiService {
         if (customEmoji == null) {
             throw new BusinessLogicException("emoji does not exist");
         }
+        String oldImageUrl = customEmoji.getImageUrl();
         customEmoji.setStatus(DELETED_STATUS);
         customEmojiRepository.save(customEmoji);
 
@@ -96,7 +99,12 @@ public class EmojiService {
         localEventDispatcher.dispatchToRabbitMQ(InternalEvent.<EmojiPayload>builder().payload(payload)
                 .eventType(DELETE_EVENT).destination(WebsocketDestination.TEAM.getDestination(teamId)).build());
 
-        executeAfterCommit(() -> emojiRedisDao.deleteEmoji(teamId, emojiName));
+        executeAfterCommit(() -> {
+            emojiRedisDao.deleteEmoji(teamId, emojiName);
+            if (oldImageUrl != null && oldImageUrl.startsWith("emojis/")) {
+                publicStorageUploader.deleteObject(oldImageUrl);
+            }
+        });
     }
 
     public List<EmojiResponse> getAllCustomEmojisOfTeam(Long teamId, Long userId) {

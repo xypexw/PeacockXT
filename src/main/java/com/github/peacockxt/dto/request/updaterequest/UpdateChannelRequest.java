@@ -1,4 +1,4 @@
-package com.github.peacockxt.dto.request.updaterequest_temp;
+package com.github.peacockxt.dto.request.updaterequest;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;

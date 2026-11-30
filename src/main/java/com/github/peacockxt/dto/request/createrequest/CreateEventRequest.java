@@ -1,4 +1,4 @@
-package com.github.peacockxt.dto.request.createrequest_temp;
+package com.github.peacockxt.dto.request.createrequest;
 import java.time.LocalDateTime;
 
 public record CreateEventRequest(
