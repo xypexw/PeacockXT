@@ -20,7 +20,7 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     private final StringRedisTemplate redisTemplate;
 
     private static final String IDEMPOTENCY_HEADER = "X-Idempotency-Key";
-    private static final String USER_ID_HEADER = "X-User-Id"; // Thêm header UserId
+    private static final String USER_ID_HEADER = "X-User-Id"; // Authenticated user ID header
     private static final String REDIS_PREFIX = "IK::";
     private static final String STATUS_STARTED = "STARTED";
     private static final String REDIS_IK_ATTRIBUTE = "REDIS_IK_KEY";

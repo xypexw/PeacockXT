@@ -39,15 +39,13 @@ public class ReadEventService {
         }
 
         List<CacheEvent> result = getEvents(teamId, indexes);
-        Map<Long, Long> regCounts = eventRedisDao.getRegistrationCountsBatch(indexes);
 
         List<EventResponse> responses = new ArrayList<>(result.size());
         for (CacheEvent event : result) {
             if (event == null || DELETED_STATUS.equals(event.getStatus())) {
                 continue;
             }
-            long delta = regCounts.getOrDefault(event.getEventId(), 0L);
-            responses.add(mapToResponse(event, delta));
+            responses.add(mapToResponse(event));
         }
 
         return responses;
@@ -118,8 +116,7 @@ public class ReadEventService {
         }
     }
 
-    private EventResponse mapToResponse(CacheEvent event, long registrationDelta) {
-        int baseAttend = event.getNumberAttend() != null ? event.getNumberAttend() : 0;
+    private EventResponse mapToResponse(CacheEvent event) {
         return EventResponse.builder()
                 .eventId(event.getEventId())
                 .title(event.getTitle())
@@ -129,7 +126,6 @@ public class ReadEventService {
                 .endTime(event.getEndTime())
                 .createAt(event.getCreateAt())
                 .createBy(event.getCreateBy())
-                .numberAttend(baseAttend + (int) registrationDelta)
                 .build();
     }
 
@@ -143,7 +139,6 @@ public class ReadEventService {
                 .createAt(entity.getCreateAt())
                 .startTime(entity.getStartTime())
                 .endTime(entity.getEndTime())
-                .numberAttend(entity.getNumberAttend())
                 .teamId(entity.getTeamId())
                 .build();
     }

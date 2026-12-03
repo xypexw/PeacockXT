@@ -59,7 +59,6 @@ public class CreateEventService {
                 .createAt(event.getCreateAt())
                 .startTime(event.getStartTime())
                 .endTime(event.getEndTime())
-                .numberAttend(event.getNumberAttend())
                 .teamId(teamId)
                 .build();
 
@@ -79,7 +78,6 @@ public class CreateEventService {
                 .title(title)
                 .content(content)
                 .createAt(LocalDateTime.now())
-                .numberAttend(0)
                 .startTime(startTime)
                 .endTime(endTime)
                 .status(DEFAULT_STATUS)
@@ -95,7 +93,6 @@ public class CreateEventService {
                 .title(event.getTitle())
                 .content(event.getContent())
                 .createAt(event.getCreateAt())
-                .numberAttend(0)
                 .startTime(event.getStartTime())
                 .endTime(event.getEndTime())
                 .status(DEFAULT_STATUS)
