@@ -153,89 +153,6 @@ class MessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical cross-team and READER bypass in {@code MessagePolicy.validateCanCreateMessage}:
-     * neither {@code channel.teamId == membership.teamId} nor {@code membership.userId == userId} is checked.
-     *
-     * <p><b>Request / Input:</b>
-     * 1) Michael (Team 2 only) posts to Team 1 Channel 1 using his Team 2 membership;
-     * 2) Maya ({@code READER}) posts to Team 1 Channel 1 passing Sarah's membership ID.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Both rejected with HTTP {@code 400/403}.</p>
-     * <p><b>Actual Output (BUG):</b> Both succeed with HTTP {@code 201 Created}.</p>
-     */
-    @Test
-    void bug_createMessage_crossTeamAndForeignMembershipSpoofing_bypassesPolicy() throws Exception {
-        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
-                        .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"content\":\"Cross-team injection\",\"replyId\":null}"))
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_MAYA_READER)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"content\":\"Reader spoofed membership\",\"replyId\":null}"))
-                .andExpect(status().isCreated());
-    }
-
-    /**
-     * [BUG REPRO] Demonstrates cross-team {@code replyId} data leak via Redis cache hit vs cache miss divergence:
-     * replying to a cached message from Team 2 leaks its content in Team 1's GET response while cached,
-     * then disappears after Redis flush because DB fallback filters by {@code channelId}.
-     *
-     * <p><b>Request / Input:</b>
-     * 1) Michael posts a secret message in Team 2 channel {@code 7650002000008} (cached in Redis {@code MESSAGE_DATA});
-     * 2) Sarah posts in Team 1 channel {@code 7650002000001} with {@code replyId = secretTeam2MsgId};
-     * 3) Sarah reads Team 1 channel before and after {@code flushRedis()}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Cross-channel {@code replyId} rejected or never leaked.</p>
-     * <p><b>Actual Output (BUG):</b> Before Redis flush, {@code $[0].replyContent} leaks Team 2's secret message;
-     * after Redis flush, {@code $[0].replyContent} becomes {@code null}.</p>
-     */
-    @Test
-    void bug_createMessage_crossTeamReplyId_leaksForeignMessageOnRedisHitOnly() throws Exception {
-        String secret = "{\"type\":\"text\",\"contentPayload\":\"SECRET_SALES_FORECAST_Q4\"}";
-        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T2_SALES_FLOOR)
-                        .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
-                        .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("content", secret))))
-                .andExpect(status().isCreated());
-
-        Long secretMsgId = jdbcTemplate.queryForObject(
-                "SELECT message_id FROM `message` WHERE channel_id = ? AND content = ?",
-                Long.class, SeedData.CHANNEL_T2_SALES_FLOOR, secret);
-        assertThat(secretMsgId).isNotNull();
-
-        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "content", "Cross-channel probe",
-                                "replyId", secretMsgId
-                        ))))
-                .andExpect(status().isCreated());
-
-        // Cache hit: leaks foreign team message content!
-        mockMvc.perform(get("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].replyContent").value(secret));
-
-        // Cache miss after flush: DB query filters by channel_id -> replyContent disappears
-        flushRedis();
-        mockMvc.perform(get("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].replyContent").value(nullValue()));
-    }
-
-    /**
      * Verifies editing a message updates DB content/status, evicts {@code MESSAGE_DATA}, and emits {@code UPDATE_MESSAGE}.
      *
      * <p><b>Request / Input:</b> {@code PUT /api/v1/channels/7650002000001/messages/7650003000001}
@@ -268,18 +185,96 @@ class MessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates complete authorization bypass + cross-channel IDOR on {@code PUT} & {@code DELETE}:
-     * {@code MessageController} never passes {@code userId}/{@code membershipId} to services and never checks
-     * {@code message.channelId == channelId}.
+     * Verifies creating a message with a cross-team membership or another user's membership
+     * is rejected by {@code MessagePolicy}.
      *
-     * <p><b>Request / Input:</b> Michael (NOT in Team 1, NOT author) calls
-     * {@code PUT /api/v1/channels/7650002000008/messages/7650003000001} (Team 2 channel URL + Team 1 message ID)
-     * and then {@code DELETE /api/v1/channels/7650002000008/messages/7650003000001}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/403} rejecting non-author and cross-channel access.</p>
-     * <p><b>Actual Output (BUG):</b> Both succeed with HTTP {@code 200 OK}, modifying and tombstoning Sarah's Team 1 message.</p>
+     * <p><b>Request / Input:</b>
+     * 1) Michael (Team 2) sends {@code POST /api/v1/channels/7650002000001/messages} using his Team 2 membership;
+     * 2) Maya ({@code READER}) sends {@code POST /api/v1/channels/7650002000001/messages} passing Sarah's membership ID.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 400 Bad Request} with business rule violation messages
+     * ({@code "membership is not belong to this team"} and {@code "Membership does not belong to this user"}).</p>
      */
     @Test
-    void bug_editAndDeleteMessage_completeAuthBypassAndCrossChannelIdor() throws Exception {
+    void createMessage_crossTeamAndForeignMembershipSpoofing_returns400() throws Exception {
+        // Branch 1: Michael (Team 2) attempts to post into Team 1 channel
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
+                        .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Cross-team injection\",\"replyId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("membership is not belong to this team"));
+
+        // Branch 2: Maya (READER) spoofs Sarah's (LEADER) membership ID
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MAYA_READER)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Reader spoofed membership\",\"replyId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Membership does not belong to this user"));
+    }
+
+    /**
+     * Verifies replying to a message belonging to a different channel/team is rejected on creation,
+     * preventing cross-team reply data leaks.
+     *
+     * <p><b>Request / Input:</b>
+     * 1) Michael posts a secret message in Team 2 channel {@code 7650002000008};
+     * 2) Sarah sends {@code POST /api/v1/channels/7650002000001/messages} with {@code replyId} pointing
+     * to Michael's Team 2 message.</p>
+     * <p><b>Expected Output:</b> Step 1 returns HTTP {@code 201 Created}; Step 2 returns HTTP {@code 400 Bad Request}
+     * with message {@code "Reply target message does not exist in this channel"}.</p>
+     */
+    @Test
+    void createMessage_crossTeamReplyId_returns400() throws Exception {
+        String secret = "{\"type\":\"text\",\"contentPayload\":\"SECRET_SALES_FORECAST_Q4\"}";
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T2_SALES_FLOOR)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
+                        .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("content", secret))))
+                .andExpect(status().isCreated());
+
+        Long secretMsgId = jdbcTemplate.queryForObject(
+                "SELECT message_id FROM `message` WHERE channel_id = ? AND content = ?",
+                Long.class, SeedData.CHANNEL_T2_SALES_FLOOR, secret);
+        assertThat(secretMsgId).isNotNull();
+
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "content", "Cross-channel probe",
+                                "replyId", secretMsgId
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Reply target message does not exist in this channel"));
+    }
+
+    /**
+     * Verifies {@code PUT} and {@code DELETE} enforce both channel ownership (blocking cross-channel IDOR)
+     * and author authorization without mutating the target message.
+     *
+     * <p><b>Request / Input:</b>
+     * 1) Michael sends {@code PUT} and {@code DELETE} to {@code /api/v1/channels/7650002000008/messages/7650003000001}
+     * (Team 2 channel URL with Sarah's Team 1 message ID);
+     * 2) Maya (same channel, non-author) sends {@code PUT} and {@code DELETE} to
+     * {@code /api/v1/channels/7650002000001/messages/7650003000001}.</p>
+     * <p><b>Expected Output:</b> All requests return HTTP {@code 400 Bad Request} with appropriate violation messages,
+     * and Sarah's original message content and status remain unchanged in MySQL.</p>
+     */
+    @Test
+    void editAndDeleteMessage_crossChannelIdorAndNonAuthor_returns400() throws Exception {
+        Map<String, Object> originalRow = jdbcTemplate.queryForMap(
+                "SELECT content, status FROM `message` WHERE message_id = ?", SeedData.MSG_CH1_BY_SARAH);
+
+        // Branch 1: Michael PUT cross-channel (Team 2 URL + Team 1 messageId)
         mockMvc.perform(put("/api/v1/channels/{channelId}/messages/{messageId}",
                         SeedData.CHANNEL_T2_SALES_FLOOR, SeedData.MSG_CH1_BY_SARAH)
                         .header("X-Idempotency-Key", newIdempotencyKey())
@@ -287,18 +282,85 @@ class MessageControllerTest extends AbstractIntegrationTest {
                         .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"Pwned cross-channel\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Message does not belong to this channel"));
 
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT content FROM `message` WHERE message_id = ?", String.class, SeedData.MSG_CH1_BY_SARAH))
-                .isEqualTo("Pwned cross-channel");
-
+        // Branch 2: Michael DELETE cross-channel
         mockMvc.perform(delete("/api/v1/channels/{channelId}/messages/{messageId}",
                         SeedData.CHANNEL_T2_SALES_FLOOR, SeedData.MSG_CH1_BY_SARAH)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
                         .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Message does not belong to this channel"));
+
+        // Branch 3: Same channel, non-author (Maya attempts to edit Sarah's message)
+        mockMvc.perform(put("/api/v1/channels/{channelId}/messages/{messageId}",
+                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_BY_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MAYA_READER)
+                        .header("X-Membership-Id", SeedData.MBS_MAYA_TEAM1_READER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Unauthorized edit\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("User is not authorized to edit this message"));
+
+        // Branch 4: Same channel, non-author (Maya attempts to delete Sarah's message)
+        mockMvc.perform(delete("/api/v1/channels/{channelId}/messages/{messageId}",
+                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_BY_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MAYA_READER)
+                        .header("X-Membership-Id", SeedData.MBS_MAYA_TEAM1_READER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("User is not authorized to delete this message"));
+
+        // Verify Sarah's original message was untouched
+        Map<String, Object> currentRow = jdbcTemplate.queryForMap(
+                "SELECT content, status FROM `message` WHERE message_id = ?", SeedData.MSG_CH1_BY_SARAH);
+        assertThat(currentRow.get("content")).isEqualTo(originalRow.get("content"));
+        assertThat(currentRow.get("status")).isEqualTo(originalRow.get("status"));
+    }
+
+    /**
+     * Verifies editing or re-deleting an already {@code DELETED} tombstone message by its author is rejected.
+     *
+     * <p><b>Request / Input:</b>
+     * 1) Sarah deletes her own message {@code DELETE /api/v1/channels/7650002000001/messages/7650003000001};
+     * 2) Sarah attempts {@code PUT} to edit that deleted tombstone;
+     * 3) Sarah attempts {@code DELETE} a second time on the same message.</p>
+     * <p><b>Expected Output:</b> Step 1 returns HTTP {@code 200 OK}; Steps 2 and 3 return HTTP {@code 400 Bad Request}
+     * with {@code "Cannot edit a deleted message"} and {@code "Message is already deleted"};
+     * DB {@code status} remains {@code "DELETED"}.</p>
+     */
+    @Test
+    void editAndDeleteMessage_deletedTombstone_returns400() throws Exception {
+        // Author deletes her own message first so subsequent checks reach the DELETED status branch
+        mockMvc.perform(delete("/api/v1/channels/{channelId}/messages/{messageId}",
+                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_BY_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
                 .andExpect(status().isOk());
+
+        // Attempting to edit the deleted tombstone is rejected
+        mockMvc.perform(put("/api/v1/channels/{channelId}/messages/{messageId}",
+                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_BY_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Resurrected tombstone\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Cannot edit a deleted message"));
+
+        // Attempting to delete the same message a second time is rejected
+        mockMvc.perform(delete("/api/v1/channels/{channelId}/messages/{messageId}",
+                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_BY_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Message is already deleted"));
 
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM `message` WHERE message_id = ?", String.class, SeedData.MSG_CH1_BY_SARAH))
@@ -306,27 +368,34 @@ class MessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code PUT} on a deleted message resurrects its tombstone back to {@code EDITED}.
+     * Verifies creating a message with {@code null} or blank content is rejected before database persistence.
      *
-     * <p><b>Request / Input:</b> {@code PUT /api/v1/channels/7650002000001/messages/7650003000085}
-     * (already {@code DELETED} in {@code Database.sql}).</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request} rejecting edits on deleted messages.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK}, DB status flips from {@code DELETED} to {@code EDITED}.</p>
+     * <p><b>Request / Input:</b> {@code POST /api/v1/channels/7650002000001/messages} as Sarah with
+     * {@code {"content":null,"replyId":null}} and {@code {"content":"   ","replyId":null}}.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 400 Bad Request} with
+     * {@code error="BUSINESS_RULE_VIOLATION"} and {@code message="Message content must not be null or blank"}.</p>
      */
     @Test
-    void bug_editMessage_deletedTombstone_resurrectsToEdited() throws Exception {
-        mockMvc.perform(put("/api/v1/channels/{channelId}/messages/{messageId}",
-                        SeedData.CHANNEL_T1_GENERAL, SeedData.MSG_CH1_DELETED)
+    void createMessage_nullOrBlankContent_returns400() throws Exception {
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
                         .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"content\":\"Resurrected tombstone\"}"))
-                .andExpect(status().isOk());
+                        .content("{\"content\":null,\"replyId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("Message content must not be null or blank"));
 
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT status FROM `message` WHERE message_id = ?", String.class, SeedData.MSG_CH1_DELETED))
-                .isEqualTo("EDITED");
+        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"   \",\"replyId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("Message content must not be null or blank"));
     }
 
     /**
@@ -362,24 +431,5 @@ class MessageControllerTest extends AbstractIntegrationTest {
         assertThat(stringRedisTemplate.opsForZSet().score(
                 RedisKey.CHANNEL_MSG_INDEX.build(SeedData.CHANNEL_T1_GENERAL),
                 String.format("%019d", SeedData.MSG_CH1_BY_SARAH))).isNotNull();
-    }
-
-    /**
-     * [BUG REPRO] Demonstrates {@code content: null} on {@code POST} violates MySQL {@code NOT NULL} returning HTTP 500.
-     *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/channels/7650002000001/messages} with {@code {"content":null}}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 500 Internal Server Error}.</p>
-     */
-    @Test
-    void bug_createMessage_nullContent_returns500DataIntegrityViolation() throws Exception {
-        mockMvc.perform(post("/api/v1/channels/{channelId}/messages", SeedData.CHANNEL_T1_GENERAL)
-                        .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"content\":null,\"replyId\":null}"))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"));
     }
 }
