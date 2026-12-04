@@ -25,22 +25,24 @@ class EventControllerTest extends AbstractIntegrationTest {
 
     /**
      * Verifies cursor-paginated listing of Team 1's 26 active seeded events (27 total minus 1 DELETED)
-     * in descending order, verifying no {@code numberAttend} field exists after registration cleanup.
+     * in descending order, with ISO string timestamps and no {@code numberAttend} field.
      *
      * <p><b>Request / Input:</b>
-     * 1) {@code GET /api/v1/teams/7650000000001/events};
+     * 1) {@code GET /api/v1/teams/7650000000001/events} with Team 1 Marcus headers;
      * 2) {@code GET /api/v1/teams/7650000000001/events?cursorId={lastEventId}}.</p>
      * <p><b>Expected Output:</b> Page 1 returns {@code 200 OK} with 20 active events (descending,
-     * {@code startTime}/{@code endTime}/{@code createAt} as Jackson numeric arrays, no {@code numberAttend},
-     * deleted event {@code 358883241635205120} excluded); Page 2 returns the remaining 6 active events.</p>
+     * {@code startTime} as ISO-8601 string, no {@code numberAttend}, deleted event
+     * {@code 358883241635205120} excluded); Page 2 returns the remaining 6 active events.</p>
      */
     @Test
     void readEvents_team1_paginates20Then6DescendingAndExcludesDeletedAndNumberAttend() throws Exception {
-        MvcResult page1 = mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV))
+        MvcResult page1 = mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(20)))
                 .andExpect(jsonPath("$[0].eventId").isNumber())
-                .andExpect(jsonPath("$[0].startTime").isArray())
+                .andExpect(jsonPath("$[0].startTime").isString())
                 .andExpect(jsonPath("$[0].numberAttend").doesNotExist())
                 .andReturn();
 
@@ -55,6 +57,8 @@ class EventControllerTest extends AbstractIntegrationTest {
         }
 
         mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN)
                         .param("cursorId", String.valueOf(prev)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(6)));
@@ -63,50 +67,66 @@ class EventControllerTest extends AbstractIntegrationTest {
     /**
      * Verifies reading events for a non-existent team returns HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams/999999999999998/events}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} ({@code "Team does not exist"}).</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/teams/999999999999998/events} with Marcus headers.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "Team does not exist"}.</p>
      */
     @Test
     void readEvents_nonExistentTeam_returns400() throws Exception {
-        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.NON_EXISTENT_TEAM_ID))
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.NON_EXISTENT_TEAM_ID)
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
                 .andExpect(jsonPath("$.message").value("Team does not exist"));
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code GET /api/v1/teams/{teamId}/events} requires no auth/membership headers
-     * and treats soft-deleted teams as existing ({@code TeamProvider.hasTeam} ignores {@code DELETED} status).
+     * Verifies unauthenticated callers, cross-team members, and soft-deleted teams are all rejected with HTTP 400.
      *
      * <p><b>Request / Input:</b>
-     * 1) {@code GET /api/v1/teams/7650000000002/events} with zero headers;
-     * 2) {@code GET /api/v1/teams/358999327437344768/events} (soft-deleted team).</p>
-     * <p><b>Expected Output (Correct Spec):</b> Unauthorized caller rejected; deleted team returns 400/404.</p>
-     * <p><b>Actual Output (BUG):</b> Both return {@code 200 OK} (4 items for Team 2, empty list for deleted team).</p>
+     * 1) {@code GET /api/v1/teams/7650000000002/events} with zero auth headers;
+     * 2) {@code GET /api/v1/teams/7650000000002/events} with Sarah's Team 1 headers;
+     * 3) {@code GET /api/v1/teams/358999327437344768/events} (soft-deleted team) with Marcus headers.</p>
+     * <p><b>Expected Output:</b> All 3 requests return HTTP {@code 400 Bad Request}
+     * ({@code BUSINESS_RULE_VIOLATION}; soft-deleted team returns {@code "Team does not exist"}).</p>
      */
     @Test
-    void bug_readEvents_zeroAuthAndDeletedTeamStillAccessible() throws Exception {
+    void readEvents_missingAuthOrWrongTeamOrDeletedTeam_returns400() throws Exception {
+        // 1) Zero auth headers
         mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_SALES))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(4)));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
-        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_DELETED_MASTER))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(0)));
+        // 2) Team 1 member trying to read Team 2 events
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_SALES)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        // 3) Soft-deleted team
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_DELETED_MASTER)
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Team does not exist"));
     }
 
     /**
      * Verifies creating an event persists to MySQL, updates warm Redis ZSET index, and publishes {@code CREATE_EVENT}.
      *
      * <p><b>Request / Input:</b> Warm Team 1 event ZSET, then call {@code POST /api/v1/teams/7650000000001/events}
-     * with {@code X-Idempotency-Key}, {@code X-User-Id: 7650000000002}, and JSON
+     * with {@code X-Idempotency-Key}, Sarah's Team 1 headers, and JSON
      * {@code {"title":"Release Sync","content":"Final checklist","startTime":"2027-01-10T09:00:00","endTime":"2027-01-10T10:00:00"}}.</p>
      * <p><b>Expected Output:</b> HTTP {@code 201 Created}; RabbitMQ receives {@code CREATE_EVENT} on
      * {@code /topic/team.7650000000001}; subsequent GET returns {@code "Release Sync"} at index 0.</p>
      */
     @Test
     void createEvent_validRequest_persistsUpdatesWarmCacheAndEmitsRabbitEvent() throws Exception {
-        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV))
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
                 .andExpect(status().isOk());
 
         String routingKey = WebsocketDestination.TEAM.getDestination(SeedData.TEAM_PHOENIX_DEV);
@@ -114,6 +134,7 @@ class EventControllerTest extends AbstractIntegrationTest {
                 mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
                                 .header("X-Idempotency-Key", newIdempotencyKey())
                                 .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                                .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(Map.of(
                                         "title", "Release Sync",
@@ -127,72 +148,105 @@ class EventControllerTest extends AbstractIntegrationTest {
         assertThat(event).isNotNull();
         assertThat(event.getEventType()).isEqualTo("CREATE_EVENT");
 
-        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV))
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].title").value("Release Sync"));
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code CreateEventService} performs neither user existence check nor
-     * team membership check, allowing a non-existent {@code X-User-Id} to create events in any team.
+     * Verifies a non-existent {@code userId} or a member of another team cannot create events in a team.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams/7650000000002/events} with
-     * {@code X-User-Id: 999999999999999} (does not exist in {@code user} table).</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/403} rejecting unknown user / non-member.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 201 Created} and event persisted with {@code create_by = 999999999999999}.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/teams/7650000000002/events} with non-existent {@code X-User-Id: 999999999999999};
+     * 2) {@code POST /api/v1/teams/7650000000002/events} with Sarah's Team 1 headers.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}; no {@code "Ghost Event"} row is persisted in DB.</p>
      */
     @Test
-    void bug_createEvent_nonExistentUserId_allowedToCreateEventInAnyTeam() throws Exception {
+    void createEvent_nonExistentUserOrForeignMember_returns400AndDoesNotPersist() throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "title", "Ghost Event",
+                "content", "Unauthorized creation attempt",
+                "startTime", "2027-02-01T10:00:00",
+                "endTime", "2027-02-01T11:00:00"
+        ));
+
+        // 1) Non-existent user
         mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_SALES)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.NON_EXISTENT_USER_ID)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM2_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "title", "Ghost Event",
-                                "content", "Created by nonexistent user",
-                                "startTime", "2027-02-01T10:00:00",
-                                "endTime", "2027-02-01T11:00:00"
-                        ))))
-                .andExpect(status().isCreated());
+                        .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
-        Long creatorId = jdbcTemplate.queryForObject(
-                "SELECT create_by FROM `event` WHERE title = 'Ghost Event'", Long.class);
-        assertThat(creatorId).isEqualTo(SeedData.NON_EXISTENT_USER_ID);
+        // 2) Team 1 member targeting Team 2
+        mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_SALES)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `event` WHERE title = 'Ghost Event'", Integer.class);
+        assertThat(count).isZero();
     }
 
     /**
-     * [BUG REPRO] Demonstrates missing validation on {@code CreateEventRequest}:
-     * {@code title: null} hits MySQL {@code NOT NULL} constraint returning HTTP 500 instead of 400.
+     * Verifies null or blank {@code title} returns HTTP 400 instead of HTTP 500 DB constraint error.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams/7650000000001/events} with {@code title: null}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 500 Internal Server Error} ({@code "INTERNAL_SERVER_ERROR"}).</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/teams/7650000000001/events} with {@code title: null};
+     * 2) {@code POST /api/v1/teams/7650000000001/events} with {@code title: "   "}.</p>
+     * <p><b>Expected Output:</b> Both requests return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}.</p>
      */
     @Test
-    void bug_createEvent_nullTitle_returns500DataIntegrityViolation() throws Exception {
+    void createEvent_nullOrBlankTitle_returns400() throws Exception {
         mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":null,\"content\":\"c\",\"startTime\":\"2027-01-10T09:00:00\",\"endTime\":\"2027-01-10T10:00:00\"}"))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"   \",\"content\":\"c\",\"startTime\":\"2027-01-10T09:00:00\",\"endTime\":\"2027-01-10T10:00:00\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code CreateEventService} accepts inverted time ranges ({@code endTime < startTime})
-     * and allows creating events inside soft-deleted teams.
+     * Verifies inverted time ranges ({@code endTime <= startTime}) and creating events in a soft-deleted team
+     * are both rejected with HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams/358999327437344768/events} (deleted team) with
-     * {@code startTime = "2027-05-10T15:00:00"} and {@code endTime = "2027-05-01T08:00:00"}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 201 Created}.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/teams/7650000000001/events} with {@code startTime = "2027-05-10T15:00:00"}
+     * and {@code endTime = "2027-05-01T08:00:00"};
+     * 2) {@code POST /api/v1/teams/358999327437344768/events} (soft-deleted team) with valid time range.</p>
+     * <p><b>Expected Output:</b>
+     * 1) HTTP {@code 400 Bad Request} ({@code "Event endTime must be after startTime"});
+     * 2) HTTP {@code 400 Bad Request} ({@code "Team does not exist"}).</p>
      */
     @Test
-    void bug_createEvent_invertedTimesInDeletedTeam_acceptedWith201() throws Exception {
-        mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_DELETED_MASTER)
+    void createEvent_invertedTimesOrDeletedTeam_returns400() throws Exception {
+        // 1) Inverted time range on an active team
+        mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "title", "Time Travel Event",
@@ -200,7 +254,23 @@ class EventControllerTest extends AbstractIntegrationTest {
                                 "startTime", "2027-05-10T15:00:00",
                                 "endTime", "2027-05-01T08:00:00"
                         ))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Event endTime must be after startTime"));
+
+        // 2) Valid time range on a soft-deleted team
+        mockMvc.perform(post("/api/v1/teams/{teamId}/events", SeedData.TEAM_DELETED_MASTER)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Deleted Team Event",
+                                "content", "Should be rejected",
+                                "startTime", "2027-05-01T08:00:00",
+                                "endTime", "2027-05-01T09:00:00"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Team does not exist"));
     }
 
     /**
@@ -208,13 +278,15 @@ class EventControllerTest extends AbstractIntegrationTest {
      * and dispatches {@code DELETE_EVENT} to RabbitMQ.
      *
      * <p><b>Request / Input:</b> Warm Team 1 ZSET, then send
-     * {@code DELETE /api/v1/teams/7650000000001/events/7650006000001} with {@code X-User-Id: 7650000000001}.</p>
+     * {@code DELETE /api/v1/teams/7650000000001/events/7650006000001} with Marcus's Team 1 headers.</p>
      * <p><b>Expected Output:</b> HTTP {@code 200 OK}; DB {@code status="DELETED"}; Redis ZSET entry removed;
      * RabbitMQ receives {@code DELETE_EVENT}.</p>
      */
     @Test
     void deleteEvent_existingTeamEvent_softDeletesEvictsCacheAndEmitsEvent() throws Exception {
-        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV))
+        mockMvc.perform(get("/api/v1/teams/{teamId}/events", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                 .andExpect(status().isOk());
 
         String routingKey = WebsocketDestination.TEAM.getDestination(SeedData.TEAM_PHOENIX_DEV);
@@ -222,7 +294,8 @@ class EventControllerTest extends AbstractIntegrationTest {
                 mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
                                 SeedData.TEAM_PHOENIX_DEV, SeedData.EVENT_T1_ACTIVE)
                                 .header("X-Idempotency-Key", newIdempotencyKey())
-                                .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                                .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                                .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                         .andExpect(status().isOk())
         );
 
@@ -240,7 +313,7 @@ class EventControllerTest extends AbstractIntegrationTest {
      * Verifies deleting an event belonging to Team 2 via Team 1's path is rejected with HTTP 400.
      *
      * <p><b>Request / Input:</b> {@code DELETE /api/v1/teams/7650000000001/events/7650006000005}
-     * (event {@code 7650006000005} belongs to Team 2).</p>
+     * (event {@code 7650006000005} belongs to Team 2) with Marcus's Team 1 headers.</p>
      * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} ({@code "Event does not exist"}).</p>
      */
     @Test
@@ -248,53 +321,61 @@ class EventControllerTest extends AbstractIntegrationTest {
         mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
                         SeedData.TEAM_PHOENIX_DEV, SeedData.EVENT_T2_ACTIVE)
                         .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Event does not exist"));
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code EventController.deleteEvent} completely ignores {@code X-User-Id}
-     * and never checks membership/role, allowing a non-existent userId to delete any team's event.
+     * Verifies a non-existent caller or foreign team member cannot delete Team 2's event.
      *
-     * <p><b>Request / Input:</b> {@code DELETE /api/v1/teams/7650000000002/events/7650006000005}
-     * with {@code X-User-Id: 999999999999999}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 403 Forbidden} / {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and Team 2's event is soft-deleted.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code DELETE /api/v1/teams/7650000000002/events/7650006000005} with non-existent {@code X-User-Id: 999999999999999};
+     * 2) {@code DELETE /api/v1/teams/7650000000002/events/7650006000005} with Sarah's Team 1 headers.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}; Team 2's event remains active (not {@code DELETED}).</p>
      */
     @Test
-    void bug_deleteEvent_nonExistentCallerUserId_deletesTeam2Event() throws Exception {
+    void deleteEvent_nonExistentCallerOrForeignMember_returns400AndLeavesEventActive() throws Exception {
+        // 1) Non-existent user
         mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
                         SeedData.TEAM_PHOENIX_SALES, SeedData.EVENT_T2_ACTIVE)
                         .header("X-Idempotency-Key", newIdempotencyKey())
-                        .header("X-User-Id", SeedData.NON_EXISTENT_USER_ID))
-                .andExpect(status().isOk());
+                        .header("X-User-Id", SeedData.NON_EXISTENT_USER_ID)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM2_ADMIN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        // 2) Team 1 member targeting Team 2's event
+        mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
+                        SeedData.TEAM_PHOENIX_SALES, SeedData.EVENT_T2_ACTIVE)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         String dbStatus = jdbcTemplate.queryForObject(
                 "SELECT status FROM `event` WHERE event_id = ?", String.class, SeedData.EVENT_T2_ACTIVE);
-        assertThat(dbStatus).isEqualTo("DELETED");
+        assertThat(dbStatus).isNotEqualTo("DELETED");
     }
 
     /**
-     * [BUG REPRO] Demonstrates deleting an already-{@code DELETED} event succeeds again and re-emits {@code DELETE_EVENT}.
+     * Verifies deleting an already-{@code DELETED} event is rejected with HTTP 400 (no double-delete).
      *
      * <p><b>Request / Input:</b> {@code DELETE /api/v1/teams/7650000000001/events/358883241635205120}
-     * (already {@code DELETED} in {@code Database.sql}).</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/404} rejecting double-delete.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and duplicate {@code DELETE_EVENT} emitted.</p>
+     * (already {@code DELETED} in {@code Database.sql}) with Marcus's Team 1 headers.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} ({@code "Event is already deleted"}).</p>
      */
     @Test
-    void bug_deleteEvent_alreadyDeletedEvent_succeedsAgainAndReemitsEvent() throws Exception {
-        String routingKey = WebsocketDestination.TEAM.getDestination(SeedData.TEAM_PHOENIX_DEV);
-        InternalEvent<?> event = captureRabbitEvent(routingKey, () ->
-                mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
-                                SeedData.TEAM_PHOENIX_DEV, SeedData.EVENT_T1_DELETED)
-                                .header("X-Idempotency-Key", newIdempotencyKey())
-                                .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
-                        .andExpect(status().isOk())
-        );
-
-        assertThat(event).isNotNull();
-        assertThat(event.getEventType()).isEqualTo("DELETE_EVENT");
+    void deleteEvent_alreadyDeletedEvent_returns400() throws Exception {
+        mockMvc.perform(delete("/api/v1/teams/{teamId}/events/{eventId}",
+                        SeedData.TEAM_PHOENIX_DEV, SeedData.EVENT_T1_DELETED)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Event is already deleted"));
     }
 }
