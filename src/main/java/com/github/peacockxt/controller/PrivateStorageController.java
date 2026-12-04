@@ -2,10 +2,7 @@ package com.github.peacockxt.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.dto.request.BatchDownloadRequest;
-import com.github.peacockxt.infrastructure.cache.models.CacheComment;
-import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
-import com.github.peacockxt.infrastructure.cache.models.CachePost;
-import com.github.peacockxt.infrastructure.cache.models.CachePrivateSession;
+import com.github.peacockxt.infrastructure.cache.models.*;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.infrastructure.storage.PrivateStorageUploader;
 import com.github.peacockxt.models.customexception.BusinessLogicException;
@@ -52,6 +49,7 @@ public class PrivateStorageController {
     private final ObjectMapper objectMapper;
     private final MessagePolicy messagePolicy;
     private final CommentPolicy commentPolicy;
+    private final DirectMessageProvider directMessageProvider;
     private final MembershipProvider membershipProvider;
     private final PostProvider postProvider;
     private final PrivateSessionProvider privateSessionProvider;
@@ -106,6 +104,13 @@ public class PrivateStorageController {
                 CachePrivateSession session = privateSessionProvider.getPrivateSession(request.sessionId());
                 if (session == null || (!userId.equals(session.getConnectorId()) && !userId.equals(session.getReceiverId()))) {
                     throw new BusinessLogicException("User does not belong to this private session");
+                }
+                // [FIX BUG 3 - Chặn đường vòng upload file] Xác thực replyToId thuộc cùng session.
+                if (request.replyToId() != null) {
+                    CacheDirectMessage replyTarget = directMessageProvider.getMessage(request.replyToId());
+                    if (replyTarget == null || !request.sessionId().equals(replyTarget.getSessionId())) {
+                        throw new BusinessLogicException("Cannot reply to a message from another session");
+                    }
                 }
                 objectKey = "sessions/" + request.sessionId() + "/" + fileUuid + "_" + safeFileName;
             }

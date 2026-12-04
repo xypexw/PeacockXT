@@ -11,7 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,23 +27,23 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
 
     /**
      * Verifies cursor-paginated listing of Session 1's 68 seeded DMs (50 + 18 descending),
-     * including deleted tombstone rows, while exposing {@code DirectMessageResponse.createAt == null} bug.
+     * including deleted tombstone rows, with populated {@code createAt} timestamps.
      *
      * <p><b>Request / Input:</b>
      * 1) {@code GET /api/v1/private-sessions/7650008000001/messages} with {@code X-User-Id: 7650000000001};
      * 2) {@code GET /api/v1/private-sessions/7650008000001/messages?cursorId={lastIdFromPage1}}.</p>
-     * <p><b>Expected Output:</b> Page 1 = 50 items, Page 2 = 18 items (strictly descending, tombstone included);
-     * BUG confirmed: {@code createAt} is always {@code null} because {@code ReadDirectMessageService} never sets it.</p>
+     * <p><b>Expected Output:</b> Page 1 returns {@code 200 OK} with 50 items strictly descending and non-null {@code createAt};
+     * Page 2 returns 18 items (tombstone included).</p>
      */
     @Test
-    void getDirectMessages_session1_paginates50Then18AndExposesNullCreateAtBug() throws Exception {
+    void getDirectMessages_session1_paginates50Then18AndPopulatesCreateAt() throws Exception {
         MvcResult p1 = mockMvc.perform(get("/api/v1/private-sessions/{sessionId}/messages",
                         SeedData.SESSION_MARCUS_SARAH)
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(50)))
                 .andExpect(jsonPath("$[0].messageId").isString())
-                .andExpect(jsonPath("$[0].createAt").value(nullValue()))
+                .andExpect(jsonPath("$[0].createAt").value(notNullValue()))
                 .andReturn();
 
         var a1 = objectMapper.readTree(p1.getResponse().getContentAsString());
@@ -51,6 +51,7 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
         for (var n : a1) {
             long id = Long.parseLong(n.get("messageId").asText());
             assertThat(id).isLessThan(prev);
+            assertThat(n.get("createAt").isNull()).isFalse();
             prev = id;
         }
 
@@ -124,44 +125,39 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical participant check omission in {@code CreateDirectMessageService}:
-     * any third-party user can inject direct messages into another pair's private session.
+     * Verifies a non-participant cannot inject direct messages into another pair's private session.
      *
      * <p><b>Request / Input:</b> Michael ({@code 7650000000007}, NOT a participant in Marcus-Sarah session)
      * sends {@code POST /api/v1/private-sessions/7650008000001/messages}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/403} rejecting non-participant.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 201 Created} and DM stored in Marcus-Sarah's private session.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * no DM from Michael is persisted in Marcus-Sarah's session.</p>
      */
     @Test
-    void bug_createDirectMessage_nonParticipantAllowedToInjectIntoAnySession() throws Exception {
+    void createDirectMessage_nonParticipant_returns400AndDoesNotPersist() throws Exception {
         mockMvc.perform(post("/api/v1/private-sessions/{sessionId}/messages", SeedData.SESSION_MARCUS_SARAH)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"Intruder message\",\"replyToId\":null}"))
-                .andExpect(status().isCreated());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM `direct_message` WHERE session_id = ? AND sender_id = ?",
                 Integer.class, SeedData.SESSION_MARCUS_SARAH, SeedData.USER_MICHAEL_LEADER_T2);
-        assertThat(count).isEqualTo(1);
+        assertThat(count).isZero();
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical cross-session {@code replyToId} privacy leak:
-     * Sarah (NOT in Marcus-Michael Session 2) sets {@code replyToId} to a DM from Session 2 and reads
-     * Marcus & Michael's private message content via {@code replyContent} (even on DB cache miss).
+     * Verifies cross-session {@code replyToId} is rejected with HTTP 400 and never persisted or leaked.
      *
      * <p><b>Request / Input:</b> Sarah sends {@code POST /api/v1/private-sessions/7650008000001/messages}
-     * with {@code replyToId = 7650009000004} (DM from Session 2), flushes Redis, and reads Session 1.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Cross-session {@code replyToId} rejected or filtered out.</p>
-     * <p><b>Actual Output (BUG):</b> {@code GET} leaks Session 2's private DM text in {@code $[0].replyContent}.</p>
+     * with {@code replyToId = 7650009000004} (DM belonging to Session 2).</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * no DM referencing {@code 7650009000004} is persisted in Session 1.</p>
      */
     @Test
-    void bug_createDirectMessage_crossSessionReplyToId_leaksForeignPrivateMessage() throws Exception {
-        String victimContent = jdbcTemplate.queryForObject(
-                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S2_BY_MARCUS);
-
+    void createDirectMessage_crossSessionReplyToId_returns400AndDoesNotLeakForeignMessage() throws Exception {
         mockMvc.perform(post("/api/v1/private-sessions/{sessionId}/messages", SeedData.SESSION_MARCUS_SARAH)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
@@ -170,14 +166,13 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
                                 "content", "Sniffing other session DM",
                                 "replyToId", SeedData.DM_S2_BY_MARCUS
                         ))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
-        flushRedis();
-        mockMvc.perform(get("/api/v1/private-sessions/{sessionId}/messages", SeedData.SESSION_MARCUS_SARAH)
-                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].replyToId").value(String.valueOf(SeedData.DM_S2_BY_MARCUS)))
-                .andExpect(jsonPath("$[0].replyContent").value(victimContent));
+        Integer leakedCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `direct_message` WHERE session_id = ? AND reply_to_id = ?",
+                Integer.class, SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S2_BY_MARCUS);
+        assertThat(leakedCount).isZero();
     }
 
     /**
@@ -212,71 +207,97 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates two critical authorization bugs in {@code UpdateDirectMessageService}:
-     * (1) the other participant can edit the sender's DM, and
-     * (2) a participant of Session 1 can edit/delete a DM belonging to Session 2 (cross-session IDOR).
+     * Verifies neither the conversation partner nor a cross-session caller can edit or delete
+     * another user's or another session's DM.
      *
      * <p><b>Request / Input:</b>
-     * 1) Sarah edits Marcus's DM {@code 7650009000001} in Session 1;
-     * 2) Sarah calls {@code PUT /api/v1/private-sessions/7650008000001/messages/7650009000004} (Session 2 DM)
-     * and {@code DELETE /api/v1/private-sessions/7650008000001/messages/7650009000004}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> All rejected with HTTP {@code 400/403}.</p>
-     * <p><b>Actual Output (BUG):</b> All succeed with HTTP {@code 200 OK}, modifying/tombstoning Session 2's private DM.</p>
+     * 1) Sarah calls {@code PUT} on Marcus's DM {@code 7650009000001} in Session 1;
+     * 2) Sarah calls {@code PUT /api/v1/private-sessions/7650008000001/messages/7650009000004} (Session 2 DM);
+     * 3) Sarah calls {@code DELETE} on Marcus's DM {@code 7650009000001} in Session 1;
+     * 4) Sarah calls {@code DELETE /api/v1/private-sessions/7650008000001/messages/7650009000004} (Session 2 DM).</p>
+     * <p><b>Expected Output:</b> All 4 requests return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}; both Session 1 and Session 2 DMs remain unchanged and not {@code DELETED}.</p>
      */
     @Test
-    void bug_updateAndDeleteDirectMessage_partnerEditAndCrossSessionIdor() throws Exception {
+    void updateAndDeleteDirectMessage_partnerOrCrossSession_returns400AndLeavesMessagesUnchanged() throws Exception {
+        String s1OriginalContent = jdbcTemplate.queryForObject(
+                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S1_BY_MARCUS);
+        String s2OriginalContent = jdbcTemplate.queryForObject(
+                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S2_BY_MARCUS);
+
+        // 1) Partner attempts to edit sender's DM in the same session
         mockMvc.perform(put("/api/v1/private-sessions/{sessionId}/messages/{messageId}",
                         SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S1_BY_MARCUS)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"Partner overwrote sender DM\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
+        // 2) Cross-session PUT using Session 1 path on Session 2's DM
         mockMvc.perform(put("/api/v1/private-sessions/{sessionId}/messages/{messageId}",
                         SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S2_BY_MARCUS)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"Cross-session DM hijack\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S2_BY_MARCUS))
-                .isEqualTo("Cross-session DM hijack");
+        // 3) Partner attempts to delete sender's DM in the same session
+        mockMvc.perform(delete("/api/v1/private-sessions/{sessionId}/messages/{messageId}",
+                        SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S1_BY_MARCUS)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
+        // 4) Cross-session DELETE using Session 1 path on Session 2's DM
         mockMvc.perform(delete("/api/v1/private-sessions/{sessionId}/messages/{messageId}",
                         SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S2_BY_MARCUS)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         assertThat(jdbcTemplate.queryForObject(
+                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S1_BY_MARCUS))
+                .isEqualTo(s1OriginalContent);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S1_BY_MARCUS))
+                .isNotEqualTo("DELETED");
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT content FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S2_BY_MARCUS))
+                .isEqualTo(s2OriginalContent);
+        assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S2_BY_MARCUS))
-                .isEqualTo("DELETED");
+                .isNotEqualTo("DELETED");
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code PUT} on a deleted DM resurrects its tombstone back to {@code EDITED}.
+     * Verifies {@code PUT} on a soft-deleted DM is rejected with HTTP 400 and does not resurrect the tombstone.
      *
      * <p><b>Request / Input:</b> {@code PUT /api/v1/private-sessions/7650008000001/messages/7650009000079}
      * (already {@code DELETED} in {@code Database.sql}) by Marcus.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and DB status flips to {@code EDITED}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * DB {@code status} remains {@code DELETED}.</p>
      */
     @Test
-    void bug_updateDirectMessage_deletedTombstone_resurrectsToEdited() throws Exception {
+    void updateDirectMessage_deletedTombstone_returns400AndRemainsDeleted() throws Exception {
         mockMvc.perform(put("/api/v1/private-sessions/{sessionId}/messages/{messageId}",
                         SeedData.SESSION_MARCUS_SARAH, SeedData.DM_S1_DELETED)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"Resurrected DM\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM `direct_message` WHERE message_id = ?", String.class, SeedData.DM_S1_DELETED))
-                .isEqualTo("EDITED");
+                .isEqualTo("DELETED");
     }
 
     /**
@@ -306,25 +327,35 @@ class DirectMessageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code DirectMessage} allows {@code content: null} silently without validation.
+     * Verifies null or blank {@code content} on DM creation is rejected with HTTP 400 without persisting.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/private-sessions/7650008000001/messages}
-     * with {@code {"content":null,"replyToId":null}}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 201 Created} storing a row with {@code content IS NULL}.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/private-sessions/7650008000001/messages} with {@code {"content":null,"replyToId":null}};
+     * 2) {@code POST /api/v1/private-sessions/7650008000001/messages} with {@code {"content":"   ","replyToId":null}}.</p>
+     * <p><b>Expected Output:</b> Both requests return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}; no row with {@code content IS NULL} is persisted.</p>
      */
     @Test
-    void bug_createDirectMessage_nullContent_acceptedSilently() throws Exception {
+    void createDirectMessage_nullOrBlankContent_returns400AndDoesNotPersist() throws Exception {
         mockMvc.perform(post("/api/v1/private-sessions/{sessionId}/messages", SeedData.SESSION_MARCUS_SARAH)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":null,\"replyToId\":null}"))
-                .andExpect(status().isCreated());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        mockMvc.perform(post("/api/v1/private-sessions/{sessionId}/messages", SeedData.SESSION_MARCUS_SARAH)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"   \",\"replyToId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         Integer nullCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM `direct_message` WHERE session_id = ? AND content IS NULL",
                 Integer.class, SeedData.SESSION_MARCUS_SARAH);
-        assertThat(nullCount).isEqualTo(1);
+        assertThat(nullCount).isZero();
     }
 }
