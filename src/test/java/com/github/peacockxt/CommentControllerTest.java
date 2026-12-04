@@ -11,7 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,24 +27,24 @@ class CommentControllerTest extends AbstractIntegrationTest {
 
     /**
      * Verifies cursor-paginated listing of Post 1's 63 active seeded comments (67 total minus 4 DELETED),
-     * reply resolution, and documents {@code CommentResponse.createdAt == null} bug.
+     * reply resolution, and populated {@code createdAt} timestamps.
      *
      * <p><b>Request / Input:</b>
      * 1) {@code GET /api/v1/posts/7650004000001/comments} with Team 1 Marcus headers;
      * 2) {@code GET /api/v1/posts/7650004000001/comments?cursorId={lastIdFromPage1}}.</p>
-     * <p><b>Expected Output:</b> Page 1 returns {@code 200 OK} with 50 active comments descending;
-     * Page 2 returns 13 active comments including {@code COMMENT_P1_REPLY} resolving {@code replyToId = 7650005000001}.
-     * BUG confirmed: {@code createdAt} is always {@code null} because {@code ReadCommentService} never sets it.</p>
+     * <p><b>Expected Output:</b> Page 1 returns {@code 200 OK} with 50 active comments descending and non-null {@code createdAt};
+     * Page 2 returns 13 active comments including {@code COMMENT_P1_REPLY} resolving {@code replyToId = 7650005000001}
+     * with populated {@code createdAt} timestamps.</p>
      */
     @Test
-    void getComments_post1_paginates50Then13ResolvesReplyAndExposesNullCreatedAtBug() throws Exception {
+    void getComments_post1_paginates50Then13ResolvesReplyAndPopulatesCreatedAt() throws Exception {
         MvcResult page1 = mockMvc.perform(get("/api/v1/posts/{postId}/comments", SeedData.POST_T1_MAIN)
                         .header("X-Team-Id", SeedData.TEAM_PHOENIX_DEV)
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .header("X-Membership-Id", SeedData.MBS_MARCUS_TEAM1_ADMIN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(50)))
-                .andExpect(jsonPath("$[0].createdAt").value(nullValue()))
+                .andExpect(jsonPath("$[0].createdAt").value(notNullValue()))
                 .andReturn();
 
         var p1Arr = objectMapper.readTree(page1.getResponse().getContentAsString());
@@ -53,6 +53,7 @@ class CommentControllerTest extends AbstractIntegrationTest {
             long id = Long.parseLong(node.get("commentId").asText());
             assertThat(id).isLessThan(prev);
             assertThat(id).isNotEqualTo(SeedData.COMMENT_P1_DELETED);
+            assertThat(node.get("createdAt").isNull()).isFalse();
             prev = id;
         }
 
@@ -73,6 +74,7 @@ class CommentControllerTest extends AbstractIntegrationTest {
                 assertThat(node.get("replyToId").asText()).isEqualTo(String.valueOf(SeedData.COMMENT_P1_BY_JAMES));
                 assertThat(node.get("replyContent").asText()).isNotBlank();
                 assertThat(node.get("replierId").asText()).isEqualTo(String.valueOf(SeedData.USER_JAMES_MEMBER_T1));
+                assertThat(node.get("createdAt").isNull()).isFalse();
             }
         }
         assertThat(foundReply).isTrue();
@@ -183,19 +185,17 @@ class CommentControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical cross-team {@code replyToId} data-leak IDOR:
-     * a Team 1 member who does NOT belong to Team 2 can reply to a Team 2 comment ID on a Team 1 post
-     * and read Team 2's confidential comment text via {@code replyContent}.
+     * Verifies cross-team / cross-post {@code replyToId} IDOR is blocked with HTTP 400
+     * and foreign team comment content is never persisted or leaked.
      *
      * <p><b>Request / Input:</b>
      * 1) Michael (Team 2) posts a secret comment on Team 2 post {@code 7650004000006};
-     * 2) Sarah (Team 1 only) posts a comment on Team 1 post {@code 7650004000001} with {@code replyToId = secretCommentId};
-     * 3) Sarah calls {@code GET /api/v1/posts/7650004000001/comments}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> {@code POST} rejects cross-post {@code replyToId}, or {@code GET} filters by {@code postId}.</p>
-     * <p><b>Actual Output (BUG):</b> {@code GET} returns Team 2's secret comment content in {@code $[0].replyContent}.</p>
+     * 2) Sarah (Team 1 only) attempts {@code POST /api/v1/posts/7650004000001/comments} with {@code replyToId = secretCommentId}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * no comment referencing {@code secretCommentId} is persisted on Post 1.</p>
      */
     @Test
-    void bug_createComment_crossTeamReplyToId_leaksForeignTeamCommentContent() throws Exception {
+    void createComment_crossTeamReplyToId_returns400AndDoesNotLeakForeignContent() throws Exception {
         String secretText = "{\"type\":\"text\",\"contentPayload\":\"TOP_SECRET_SALES_DEAL_5M\"}";
         mockMvc.perform(post("/api/v1/posts/{postId}/comments", SeedData.POST_T2_SALES)
                         .header("X-Idempotency-Key", newIdempotencyKey())
@@ -219,15 +219,13 @@ class CommentControllerTest extends AbstractIntegrationTest {
                                 "content", "Probe reply",
                                 "replyToId", secretCommentId
                         ))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
-        mockMvc.perform(get("/api/v1/posts/{postId}/comments", SeedData.POST_T1_MAIN)
-                        .header("X-Team-Id", SeedData.TEAM_PHOENIX_DEV)
-                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
-                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].replyToId").value(String.valueOf(secretCommentId)))
-                .andExpect(jsonPath("$[0].replyContent").value(secretText));
+        Integer leakedCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `comment` WHERE post_id = ? AND reply_to_id = ?",
+                Integer.class, SeedData.POST_T1_MAIN, secretCommentId);
+        assertThat(leakedCount).isZero();
     }
 
     /**
@@ -292,35 +290,34 @@ class CommentControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code CommentPolicy.validateUpdateComment} omits
-     * {@code comment.getPostId().equals(post.getPostId())}: calling PUT with a DIFFERENT active {@code postId}
-     * still edits the comment and broadcasts {@code UPDATE_COMMENT} to the wrong post's WebSocket topic.
+     * Verifies updating a comment with a mismatched {@code {postId}} in the URL path
+     * is rejected with HTTP 400 without mutating the comment in DB.
      *
      * <p><b>Request / Input:</b> {@code PUT /api/v1/posts/7650004000002/comments/7650005000001}
-     * (comment belongs to Post 1, path specifies Post 2) by James.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request} for postId/commentId mismatch.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK}, Post 1's comment is modified, and {@code UPDATE_COMMENT}
-     * is sent to {@code /topic/post.7650004000002}.</p>
+     * (comment belongs to Post 1, path specifies Post 2) by James with {@code {"content":"Cross-post edited"}}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * the comment's {@code content} in DB remains unchanged.</p>
      */
     @Test
-    void bug_updateComment_wrongPostIdInPath_editsCommentAndBroadcastsToWrongPostTopic() throws Exception {
-        String wrongPostTopic = WebsocketDestination.POST.getDestination(SeedData.POST_T1_BY_JAMES);
-        InternalEvent<?> event = captureRabbitEvent(wrongPostTopic, () ->
-                mockMvc.perform(put("/api/v1/posts/{postId}/comments/{commentId}",
-                                SeedData.POST_T1_BY_JAMES, SeedData.COMMENT_P1_BY_JAMES)
-                                .header("X-Idempotency-Key", newIdempotencyKey())
-                                .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1)
-                                .header("X-Membership-Id", SeedData.MBS_JAMES_TEAM1_MEMBER)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"content\":\"Cross-post edited\"}"))
-                        .andExpect(status().isOk())
-        );
+    void updateComment_wrongPostIdInPath_returns400AndLeavesCommentUnchanged() throws Exception {
+        String originalContent = jdbcTemplate.queryForObject(
+                "SELECT content FROM `comment` WHERE comment_id = ?",
+                String.class, SeedData.COMMENT_P1_BY_JAMES);
 
-        assertThat(event).isNotNull();
-        assertThat(event.getEventType()).isEqualTo("UPDATE_COMMENT");
+        mockMvc.perform(put("/api/v1/posts/{postId}/comments/{commentId}",
+                        SeedData.POST_T1_BY_JAMES, SeedData.COMMENT_P1_BY_JAMES)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_JAMES_TEAM1_MEMBER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Cross-post edited\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT content FROM `comment` WHERE comment_id = ?", String.class, SeedData.COMMENT_P1_BY_JAMES))
-                .isEqualTo("Cross-post edited");
+                "SELECT content FROM `comment` WHERE comment_id = ?",
+                String.class, SeedData.COMMENT_P1_BY_JAMES))
+                .isEqualTo(originalContent);
     }
 
     /**
@@ -363,44 +360,66 @@ class CommentControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code CommentController.deleteComment} ignores the {@code {postId}} path variable:
-     * supplying a completely non-existent {@code postId} still deletes the comment with HTTP 200.
+     * Verifies deleting a comment with a non-existent or mismatched {@code {postId}} path variable
+     * is rejected with HTTP 400 and does not soft-delete the target comment.
      *
-     * <p><b>Request / Input:</b> {@code DELETE /api/v1/posts/999999999999994/comments/7650005000001} by James.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/404} because path {@code postId} does not exist.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and comment {@code 7650005000001} is soft-deleted.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code DELETE /api/v1/posts/999999999999994/comments/7650005000001} (non-existent {@code postId}) by James;
+     * 2) {@code DELETE /api/v1/posts/7650004000002/comments/7650005000001} (mismatched {@code postId}) by James.</p>
+     * <p><b>Expected Output:</b> Both requests return HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"};
+     * the target comment's {@code status} in DB remains active (not {@code DELETED}).</p>
      */
     @Test
-    void bug_deleteComment_ignoresNonExistentPostIdPathVariable() throws Exception {
+    void deleteComment_nonExistentOrWrongPostIdPathVariable_returns400AndLeavesCommentActive() throws Exception {
         mockMvc.perform(delete("/api/v1/posts/{postId}/comments/{commentId}",
                         SeedData.NON_EXISTENT_POST_ID, SeedData.COMMENT_P1_BY_JAMES)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1)
                         .header("X-Membership-Id", SeedData.MBS_JAMES_TEAM1_MEMBER))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        mockMvc.perform(delete("/api/v1/posts/{postId}/comments/{commentId}",
+                        SeedData.POST_T1_BY_JAMES, SeedData.COMMENT_P1_BY_JAMES)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_JAMES_TEAM1_MEMBER))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
 
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT status FROM `comment` WHERE comment_id = ?", String.class, SeedData.COMMENT_P1_BY_JAMES))
-                .isEqualTo("DELETED");
+                "SELECT status FROM `comment` WHERE comment_id = ?",
+                String.class, SeedData.COMMENT_P1_BY_JAMES))
+                .isNotEqualTo("DELETED");
     }
 
     /**
-     * [BUG REPRO] Demonstrates missing validation on {@code CreateCommentRequest.content}:
-     * {@code content: null} hits MySQL {@code NOT NULL} constraint returning HTTP 500 instead of 400.
+     * Verifies null or blank {@code content} on comment creation is rejected with HTTP 400
+     * instead of hitting MySQL {@code NOT NULL} constraint (HTTP 500).
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/posts/7650004000001/comments} with {@code {"content":null}}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 500 Internal Server Error}.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/posts/7650004000001/comments} with {@code {"content":null,"replyToId":null}};
+     * 2) {@code POST /api/v1/posts/7650004000001/comments} with {@code {"content":"   ","replyToId":null}}.</p>
+     * <p><b>Expected Output:</b> Both requests return HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}.</p>
      */
     @Test
-    void bug_createComment_nullContent_returns500DataIntegrityViolation() throws Exception {
+    void createComment_nullOrBlankContent_returns400() throws Exception {
         mockMvc.perform(post("/api/v1/posts/{postId}/comments", SeedData.POST_T1_MAIN)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
                         .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":null,\"replyToId\":null}"))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+
+        mockMvc.perform(post("/api/v1/posts/{postId}/comments", SeedData.POST_T1_MAIN)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .header("X-Membership-Id", SeedData.MBS_SARAH_TEAM1_LEADER)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"   \",\"replyToId\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
     }
 }

@@ -2,6 +2,7 @@ package com.github.peacockxt.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.dto.request.BatchDownloadRequest;
+import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.cache.models.CachePost;
 import com.github.peacockxt.infrastructure.cache.models.CachePrivateSession;
@@ -10,10 +11,7 @@ import com.github.peacockxt.infrastructure.storage.PrivateStorageUploader;
 import com.github.peacockxt.models.customexception.BusinessLogicException;
 import com.github.peacockxt.policy.CommentPolicy;
 import com.github.peacockxt.policy.MessagePolicy;
-import com.github.peacockxt.service.provider.MembershipProvider;
-import com.github.peacockxt.service.provider.PostProvider;
-import com.github.peacockxt.service.provider.PrivateSessionProvider;
-import com.github.peacockxt.service.provider.UserProvider;
+import com.github.peacockxt.service.provider.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
@@ -58,6 +56,7 @@ public class PrivateStorageController {
     private final PostProvider postProvider;
     private final PrivateSessionProvider privateSessionProvider;
     private final UserProvider userProvider;
+    private final CommentProvider commentProvider;
 
     public record PrivateUploadPolicyRequest(
             String type,
@@ -116,7 +115,12 @@ public class PrivateStorageController {
                 }
                 CacheMembership membership = membershipProvider.getMembership(membershipId);
                 CachePost post = postProvider.getPost(request.postId());
-                commentPolicy.validateCreateComment(userId, membership, post);
+                // [FIX BUG 2 - Chặn đường vòng upload file] Kiểm tra replyToId ngay khi cấp upload ticket.
+                CacheComment replyTarget = null;
+                if(request.replyToId() != null) {
+                    replyTarget = commentProvider.getComment(request.replyToId());
+                }
+                commentPolicy.validateCreateComment(userId, membership, post, request.replyToId(), replyTarget);
                 objectKey = "posts/" + request.postId() + "/" + fileUuid + "_" + safeFileName;
             }
             default -> throw new BusinessLogicException("Unsupported private upload type: " + request.type());
