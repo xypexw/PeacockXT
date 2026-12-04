@@ -25,15 +25,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TeamControllerTest extends AbstractIntegrationTest {
 
     /**
-     * Verifies batch team retrieval returns active seeded teams and populates Redis {@code TEAM_INFO}.
+     * Verifies batch team retrieval returns active seeded teams the caller belongs to
+     * and populates Redis {@code TEAM_INFO}.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=7650000000001,7650000000002}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 200 OK} with 2 items ({@code "Phoenix Dev"}, {@code "Phoenix Sales"});
-     * Redis keys {@code peacockxt:team:7650000000001:info} and {@code peacockxt:team:7650000000002:info} populated.</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=7650000000001,7650000000002}
+     * with {@code X-User-Id: 7650000000001} (Marcus).</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK} returning 2 teams ({@code "Phoenix Dev"} and
+     * {@code "Phoenix Sales"}); Redis {@code TEAM_INFO} keys populated for both teams.</p>
      */
     @Test
     void getTeams_validActiveIds_returnsTeamsAndWarmsRedisCache() throws Exception {
         mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .param("teamIds", String.valueOf(SeedData.TEAM_PHOENIX_DEV),
                                 String.valueOf(SeedData.TEAM_PHOENIX_SALES)))
                 .andExpect(status().isOk())
@@ -46,17 +49,17 @@ class TeamControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Verifies deleted and non-existent teams are filtered from response, while exposing
-     * Redis cache pollution where soft-deleted {@code CacheTeam} is written into Redis for 3 days.
+     * Verifies deleted and non-existent teams are filtered from response
+     * without polluting Redis {@code TEAM_INFO} with soft-deleted teams.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=7650000000001,358999327437344768,999999999999998}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 200 OK} returning only active Team 1 ({@code size = 1}).</p>
-     * <p><b>Actual Side-Effect (BUG):</b> {@code ReadTeamService} caches the {@code DELETED} team into Redis key
-     * {@code peacockxt:team:358999327437344768:info} before filtering it out.</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/teams} with {@code X-User-Id: 7650000000001} and
+     * {@code teamIds = [7650000000001, 358999327437344768 (DELETED), 999999999999998 (unknown)]}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK} returning only Team 1; soft-deleted team is NOT cached in Redis.</p>
      */
     @Test
-    void bug_getTeams_deletedAndUnknownIds_filtersResponseButPollutesRedisWithDeletedTeam() throws Exception {
+    void getTeams_deletedAndUnknownIds_filtersResponseWithoutPollutingRedis() throws Exception {
         mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .param("teamIds",
                                 String.valueOf(SeedData.TEAM_PHOENIX_DEV),
                                 String.valueOf(SeedData.TEAM_DELETED_MASTER),
@@ -65,15 +68,15 @@ class TeamControllerTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].teamId").value(SeedData.TEAM_PHOENIX_DEV));
 
-        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INFO.build(SeedData.TEAM_DELETED_MASTER))).isTrue();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INFO.build(SeedData.TEAM_DELETED_MASTER))).isFalse();
     }
 
     /**
      * Verifies passing more than 100 {@code teamIds} is rejected with HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=1,2,...,101} (101 items).</p>
-     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with
-     * {@code {"error": "BUSINESS_RULE_VIOLATION", "message": "Maximum 100 teamIds per request"}}.</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=1..101} with {@code X-User-Id: 7650000000001}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "Maximum 100 teamIds per request"}.</p>
      */
     @Test
     void getTeams_moreThan100Ids_returns400BusinessRuleViolation() throws Exception {
@@ -81,7 +84,9 @@ class TeamControllerTest extends AbstractIntegrationTest {
                 .mapToObj(String::valueOf)
                 .collect(Collectors.joining(","));
 
-        mockMvc.perform(get("/api/v1/teams").param("teamIds", ids))
+        mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .param("teamIds", ids))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
                 .andExpect(jsonPath("$.message").value("Maximum 100 teamIds per request"));
@@ -90,38 +95,51 @@ class TeamControllerTest extends AbstractIntegrationTest {
     /**
      * Verifies missing required {@code teamIds} query parameter fails with HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams} (no query params).</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/teams} with {@code X-User-Id: 7650000000001} and no {@code teamIds}.</p>
      * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request}.</p>
      */
     @Test
     void getTeams_missingTeamIdsParam_returns400() throws Exception {
-        mockMvc.perform(get("/api/v1/teams"))
+        mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
                 .andExpect(status().isBadRequest());
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code GET /api/v1/teams} requires no authentication or membership headers (IDOR).
+     * Verifies unauthenticated callers are rejected with HTTP 400 and non-members
+     * cannot view foreign team metadata.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/teams?teamIds=7650000000003} with zero headers.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Requires caller auth and team membership check.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} returning {@code "Phoenix Design"} metadata.</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code GET /api/v1/teams?teamIds=7650000000003} with zero auth headers;
+     * 2) {@code GET /api/v1/teams?teamIds=7650000000003} with Sarah's {@code X-User-Id} (Team 1 only).</p>
+     * <p><b>Expected Output:</b>
+     * 1) HTTP {@code 400 Bad Request} ({@code "User authentication is required"});
+     * 2) HTTP {@code 200 OK} returning an empty list {@code []} without leaking Team 3 metadata.</p>
      */
     @Test
-    void bug_getTeams_noAuthHeaders_exposesAnyTeamMetadata() throws Exception {
+    void getTeams_noAuthOrNonMember_blocksUnauthorizedAccessAndFiltersForeignTeam() throws Exception {
+        // 1) Zero auth headers -> 400
         mockMvc.perform(get("/api/v1/teams")
                         .param("teamIds", String.valueOf(SeedData.TEAM_PHOENIX_DESIGN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("User authentication is required"));
+
+        // 2) Authenticated user (Sarah, Team 1 only) querying Team 3 -> empty list (no metadata leak)
+        mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("teamIds", String.valueOf(SeedData.TEAM_PHOENIX_DESIGN)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].name").value("Phoenix Design"));
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 
     /**
      * Verifies creating a team persists the team + OWNER membership in MySQL and caches team info in Redis.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams} with headers {@code X-Idempotency-Key},
-     * {@code X-User-Id: 7650000000002} and JSON {@code {"name":"QA Guild","description":"QA team","type":"ENGINEERING"}}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 201 Created} (empty body); DB inserts new {@code team} row
-     * ({@code status="DEFAULT"}) and {@code membership} row ({@code role="OWNER"}) for Sarah;
-     * Redis {@code TEAM_INFO} populated.</p>
+     * <p><b>Request / Input:</b> {@code POST /api/v1/teams} as Sarah with JSON
+     * {@code {"name":"QA Guild","description":"QA team","type":"ENGINEERING"}}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 201 Created}; DB {@code status="DEFAULT"};
+     * Sarah granted {@code OWNER} membership; Redis {@code TEAM_INFO} populated.</p>
      */
     @Test
     void createTeam_validUser_persistsTeamOwnerMembershipAndCache() throws Exception {
@@ -155,9 +173,9 @@ class TeamControllerTest extends AbstractIntegrationTest {
     /**
      * Verifies creating a team with a non-existent user fails with HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams} with {@code X-User-Id: 999999999999999}
-     * and valid JSON payload.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} ({@code "User not exist"}).</p>
+     * <p><b>Request / Input:</b> {@code POST /api/v1/teams} with {@code X-User-Id: 999999999999999}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "User not exist"}.</p>
      */
     @Test
     void createTeam_nonExistentUser_returns400() throws Exception {
@@ -176,29 +194,39 @@ class TeamControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates missing validation on {@code CreateTeamRequest.name}:
-     * sending {@code name: null} hits MySQL {@code NOT NULL} constraint and returns HTTP 500 instead of 400.
+     * Verifies null or blank {@code name} returns HTTP 400 instead of HTTP 500 DB constraint error.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/teams} with {@code {"name": null, "description": "d", "type": "DEV"}}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 500 Internal Server Error} ({@code "INTERNAL_SERVER_ERROR"}).</p>
+     * <p><b>Request / Input:</b>
+     * 1) {@code POST /api/v1/teams} with {@code {"name":null,"description":"desc","type":"DEV"}};
+     * 2) {@code POST /api/v1/teams} with {@code {"name":"   ","description":"desc","type":"DEV"}}.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"} and {@code message = "Team name must not be blank"}.</p>
      */
     @Test
-    void bug_createTeam_nullName_returns500DataIntegrityViolation() throws Exception {
+    void createTeam_nullOrBlankName_returns400() throws Exception {
         mockMvc.perform(post("/api/v1/teams")
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":null,\"description\":\"desc\",\"type\":\"DEV\"}"))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("Team name must not be blank"));
+
+        mockMvc.perform(post("/api/v1/teams")
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"   \",\"description\":\"desc\",\"type\":\"DEV\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
     }
 
     /**
      * Verifies idempotency replay prevents duplicate team creation when the same {@code X-Idempotency-Key} is reused.
      *
-     * <p><b>Request / Input:</b> Two identical {@code POST /api/v1/teams} calls with the same {@code X-Idempotency-Key}.</p>
-     * <p><b>Expected Output:</b> Both return HTTP {@code 201 Created}, but only 1 row with name {@code "Idem Team"} exists in MySQL.</p>
+     * <p><b>Request / Input:</b> Two identical {@code POST /api/v1/teams} calls sharing the same {@code X-Idempotency-Key}.</p>
+     * <p><b>Expected Output:</b> Both return HTTP {@code 201 Created}; only 1 {@code "Idem Team"} row exists in MySQL.</p>
      */
     @Test
     void createTeam_duplicateIdempotencyKey_replays201WithoutDuplicateDbRow() throws Exception {
@@ -229,16 +257,16 @@ class TeamControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Verifies updating a team persists {@code description}, {@code type}, and {@code status="UPDATED"},
-     * while confirming {@code UpdateTeamService} never dispatches its {@code UPDATE_TEAM} RabbitMQ event.
+     * Verifies updating a team persists {@code description}, {@code type}, and {@code status="UPDATED"},
+     * updates cache, and dispatches {@code UPDATE_TEAM} to RabbitMQ.
      *
-     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/7650000000001} with {@code X-User-Id: 7650000000001}
-     * and JSON {@code {"description": "New Dev Desc", "type": "PLATFORM"}}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 200 OK}, DB updated to {@code status="UPDATED"};
-     * BUG confirmed: no {@code UPDATE_TEAM} event arrives on RabbitMQ topic {@code /topic/team.7650000000001}.</p>
+     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/7650000000001} as Marcus (ADMIN) with
+     * {@code {"description":"New Dev Desc","type":"PLATFORM"}}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK}; DB updated with {@code status="UPDATED"};
+     * RabbitMQ topic {@code /topic/team.7650000000001} receives {@code UPDATE_TEAM}.</p>
      */
     @Test
-    void bug_updateTeam_updatesDbAndCacheButNeverDispatchesRabbitEvent() throws Exception {
+    void updateTeam_validAdmin_updatesDbCacheAndDispatchesRabbitEvent() throws Exception {
         String routingKey = WebsocketDestination.TEAM.getDestination(SeedData.TEAM_PHOENIX_DEV);
         InternalEvent<?> event = captureRabbitEvent(routingKey, () ->
                 mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DEV)
@@ -257,20 +285,23 @@ class TeamControllerTest extends AbstractIntegrationTest {
         assertThat(row.get("description")).isEqualTo("New Dev Desc");
         assertThat(row.get("type")).isEqualTo("PLATFORM");
         assertThat(row.get("status")).isEqualTo("UPDATED");
-        assertThat(event).isNull();
+        assertThat(event).isNotNull();
+        assertThat(event.getEventType()).isEqualTo("UPDATE_TEAM");
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical IDOR on {@code PUT /api/v1/teams/{teamId}}: a non-member
-     * can overwrite any other team's metadata.
+     * Verifies a non-member cannot overwrite another team's metadata.
      *
-     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/7650000000002} (Phoenix Sales) with
-     * {@code X-User-Id: 7650000000002} (Sarah, NOT a member of Team 2).</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 403 Forbidden} or {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and Team 2's description is overwritten.</p>
+     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/7650000000002} by Sarah (Team 1 only)
+     * with {@code {"description":"Hijacked by non-member","type":"HACKED"}}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "User does not belong to this team"}; Team 2's description remains unchanged.</p>
      */
     @Test
-    void bug_updateTeam_nonMemberIdor_overwritesForeignTeam() throws Exception {
+    void updateTeam_nonMemberIdor_returns400AndLeavesForeignTeamUnchanged() throws Exception {
+        String originalDesc = jdbcTemplate.queryForObject(
+                "SELECT description FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_SALES);
+
         mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_SALES)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
@@ -279,24 +310,25 @@ class TeamControllerTest extends AbstractIntegrationTest {
                                 "description", "Hijacked by non-member",
                                 "type", "HACKED"
                         ))))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("User does not belong to this team"));
 
         String desc = jdbcTemplate.queryForObject(
                 "SELECT description FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_SALES);
-        assertThat(desc).isEqualTo("Hijacked by non-member");
+        assertThat(desc).isEqualTo(originalDesc);
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code PUT /api/v1/teams/{teamId}} resurrects a soft-deleted team.
+     * Verifies {@code PUT /api/v1/teams/{teamId}} rejects updates on a soft-deleted team.
      *
-     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/358999327437344768} ({@code Phoenix Master}, status={@code DELETED})
-     * with {@code X-User-Id: 7650000000001} and JSON {@code {"description":"Revived","type":"ZOMBIE"}}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400 Bad Request} rejecting updates to deleted teams.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK}, DB status flips from {@code DELETED} to {@code UPDATED},
-     * and the team reappears in {@code GET /api/v1/teams}.</p>
+     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/358999327437344768} (soft-deleted team)
+     * by Marcus with {@code {"description":"Revived","type":"ZOMBIE"}}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "Cannot update a deleted team"}; DB {@code status} remains {@code DELETED}.</p>
      */
     @Test
-    void bug_updateTeam_deletedTeam_resurrectsTeamToUpdated() throws Exception {
+    void updateTeam_deletedTeam_returns400AndRemainsDeleted() throws Exception {
         mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_DELETED_MASTER)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
@@ -305,27 +337,29 @@ class TeamControllerTest extends AbstractIntegrationTest {
                                 "description", "Revived",
                                 "type", "ZOMBIE"
                         ))))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("Cannot update a deleted team"));
 
-        mockMvc.perform(get("/api/v1/teams")
-                        .param("teamIds", String.valueOf(SeedData.TEAM_DELETED_MASTER)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].status").value("UPDATED"));
+        String dbStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_DELETED_MASTER);
+        assertThat(dbStatus).isEqualTo("DELETED");
     }
 
     /**
-     * Verifies deleting a team soft-deletes the team row, purges its memberships, and evicts team Redis keys
-     * (and proves {@code DELETE_TEAM} RabbitMQ event is never dispatched).
+     * Verifies deleting a team soft-deletes the team row, purges its memberships, evicts Redis keys,
+     * and dispatches {@code DELETE_TEAM} to RabbitMQ.
      *
-     * <p><b>Request / Input:</b> Warm Team 3 Redis cache, then send {@code DELETE /api/v1/teams/7650000000003}
-     * with {@code X-User-Id: 7650000000001} and {@code X-User-Role: ADMIN}.</p>
-     * <p><b>Expected Output:</b> HTTP {@code 200 OK}; DB {@code status="DELETED"}, Team 3 memberships count is 0,
-     * Redis {@code TEAM_INFO} evicted; BUG: no {@code DELETE_TEAM} event emitted to RabbitMQ.</p>
+     * <p><b>Request / Input:</b> Warm Team 3 cache via GET, then send
+     * {@code DELETE /api/v1/teams/7650000000003} as Marcus with {@code X-User-Role: ADMIN}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK}; DB {@code status="DELETED"}; Team 3 memberships purged;
+     * Redis {@code TEAM_INFO} deleted; RabbitMQ receives {@code DELETE_TEAM}.</p>
      */
     @Test
-    void deleteTeam_validAdmin_softDeletesTeamPurgesMembershipsAndEvictsRedis() throws Exception {
-        mockMvc.perform(get("/api/v1/teams").param("teamIds", String.valueOf(SeedData.TEAM_PHOENIX_DESIGN)))
+    void deleteTeam_validAdmin_softDeletesTeamPurgesMembershipsEvictsRedisAndEmitsEvent() throws Exception {
+        mockMvc.perform(get("/api/v1/teams")
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .param("teamIds", String.valueOf(SeedData.TEAM_PHOENIX_DESIGN)))
                 .andExpect(status().isOk());
         assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INFO.build(SeedData.TEAM_PHOENIX_DESIGN))).isTrue();
 
@@ -346,7 +380,8 @@ class TeamControllerTest extends AbstractIntegrationTest {
         assertThat(dbStatus).isEqualTo("DELETED");
         assertThat(mbCount).isZero();
         assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INFO.build(SeedData.TEAM_PHOENIX_DESIGN))).isFalse();
-        assertThat(event).isNull();
+        assertThat(event).isNotNull();
+        assertThat(event.getEventType()).isEqualTo("DELETE_TEAM");
     }
 
     /**
@@ -366,40 +401,40 @@ class TeamControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates critical authorization bypass on {@code DELETE /api/v1/teams/{teamId}}:
-     * a non-member supplying a spoofed {@code X-User-Role: OWNER} header can delete any team.
+     * Verifies a non-member supplying a spoofed {@code X-User-Role: OWNER} header cannot delete another team.
      *
-     * <p><b>Request / Input:</b> {@code DELETE /api/v1/teams/7650000000003} with
-     * {@code X-User-Id: 7650000000002} (Sarah, NOT in Team 3) and {@code X-User-Role: OWNER}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 403 Forbidden} / {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} and Team 3 is soft-deleted in DB.</p>
+     * <p><b>Request / Input:</b> {@code DELETE /api/v1/teams/7650000000003} by Sarah (Team 1 only)
+     * with spoofed {@code X-User-Role: OWNER}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}
+     * and {@code message = "User does not belong to this team"}; Team 3 remains active (not {@code DELETED}).</p>
      */
     @Test
-    void bug_deleteTeam_nonMemberWithSpoofedOwnerHeader_deletesForeignTeam() throws Exception {
+    void deleteTeam_nonMemberWithSpoofedOwnerHeader_returns400AndLeavesTeamActive() throws Exception {
         mockMvc.perform(delete("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DESIGN)
                         .header("X-Idempotency-Key", newIdempotencyKey())
                         .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
                         .header("X-User-Role", "OWNER"))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value("User does not belong to this team"));
 
         String dbStatus = jdbcTemplate.queryForObject(
                 "SELECT status FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_DESIGN);
-        assertThat(dbStatus).isEqualTo("DELETED");
+        assertThat(dbStatus).isNotEqualTo("DELETED");
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code IdempotencyInterceptor} omits HTTP method from its Redis key:
+     * Verifies {@code IdempotencyInterceptor} includes HTTP method in its Redis key:
      * calling {@code PUT} and {@code DELETE} on the same URI with the same {@code X-Idempotency-Key}
-     * causes {@code DELETE} to replay {@code PUT}'s 200 status without deleting the team.
+     * executes both requests independently.
      *
-     * <p><b>Request / Input:</b>
-     * 1) {@code PUT /api/v1/teams/7650000000003} with key {@code ik};
-     * 2) {@code DELETE /api/v1/teams/7650000000003} with the same key {@code ik}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> {@code DELETE} executes because HTTP method differs.</p>
-     * <p><b>Actual Output (BUG):</b> {@code DELETE} returns cached {@code 200 OK} without running, leaving Team 3 {@code UPDATED}.</p>
+     * <p><b>Request / Input:</b> {@code PUT /api/v1/teams/7650000000003} followed by
+     * {@code DELETE /api/v1/teams/7650000000003} reusing the exact same {@code X-Idempotency-Key}.</p>
+     * <p><b>Expected Output:</b> Both requests return HTTP {@code 200 OK} and execute independently;
+     * final DB {@code status} is {@code "DELETED"}.</p>
      */
     @Test
-    void bug_idempotencyInterceptor_putThenDeleteSameUriSameKey_skipsDelete() throws Exception {
+    void idempotencyInterceptor_putThenDeleteSameUriSameKey_executesBothMethods() throws Exception {
         String sharedIk = newIdempotencyKey();
 
         mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DESIGN)
@@ -420,6 +455,6 @@ class TeamControllerTest extends AbstractIntegrationTest {
 
         String dbStatus = jdbcTemplate.queryForObject(
                 "SELECT status FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_DESIGN);
-        assertThat(dbStatus).isEqualTo("UPDATED");
+        assertThat(dbStatus).isEqualTo("DELETED");
     }
 }
