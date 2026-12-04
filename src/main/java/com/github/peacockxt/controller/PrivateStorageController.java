@@ -265,10 +265,18 @@ public class PrivateStorageController {
         if (lastSlash >= 0) {
             normalized = normalized.substring(lastSlash + 1);
         }
-        if (normalized.isBlank() || normalized.equals(".") || normalized.equals("..") || normalized.contains("..")) {
+        if (normalized.isBlank() || normalized.equals(".") || normalized.equals("..")) {
             throw new BusinessLogicException("Invalid fileName");
         }
-        String cleaned = normalized.replaceAll("[^A-Za-z0-9._-]", "_");
+
+        // [FIX BUG 2] Làm sạch ký tự lạ rồi gộp các dấu chấm liên tiếp (vd: "draft..final.pdf" -> "draft.final.pdf")
+        // để vừa chấp nhận tên file hợp lệ, vừa không vướng check objectName.contains("..") ở API download.
+        String cleaned = normalized.replaceAll("[^A-Za-z0-9._-]", "_")
+                .replaceAll("\\.{2,}", ".");
+
+        if (cleaned.isBlank() || cleaned.equals(".")) {
+            throw new BusinessLogicException("Invalid fileName");
+        }
         if (cleaned.length() > MAX_FILENAME_LENGTH) {
             cleaned = cleaned.substring(cleaned.length() - MAX_FILENAME_LENGTH);
         }

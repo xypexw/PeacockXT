@@ -189,52 +189,40 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates two MIME denylist bypasses in {@code PrivateStorageUploader.normalizeAndValidateContentType}:
-     * (1) {@code ";text/html"} bypasses stripping because {@code semicolonIdx > 0} ignores index 0;
-     * (2) {@code "application/xml"} (scriptable via XHTML namespace on same-origin URL) is not blocked.
+     * Verifies leading-semicolon MIME smuggling ({@code ";text/html"}) and scriptable XML types
+     * ({@code "application/xml"}, {@code "text/xml"}) are rejected with HTTP 400.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/private-storage/upload-policy} with
-     * {@code contentType=";text/html"} and {@code contentType="application/xml"}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Both rejected with HTTP {@code 400 Bad Request}.</p>
-     * <p><b>Actual Output (BUG):</b> Both succeed with HTTP {@code 200 OK}.</p>
+     * <p><b>Request / Input:</b> {@code POST /api/v1/private-storage/upload-policy} for {@code DM_FILE}
+     * with {@code contentType = ";text/html"}, {@code "application/xml"}, and {@code "text/xml"}.</p>
+     * <p><b>Expected Output:</b> All return HTTP {@code 400 Bad Request} with
+     * {@code error = "BUSINESS_RULE_VIOLATION"}.</p>
      */
     @Test
-    void bug_uploadPolicy_leadingSemicolonHtmlAndXmlMime_bypassDenylist() throws Exception {
-        mockMvc.perform(post("/api/v1/private-storage/upload-policy")
-                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "type", "DM_FILE",
-                                "fileName", "x.html",
-                                "contentType", ";text/html",
-                                "sessionId", SeedData.SESSION_MARCUS_SARAH
-                        ))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$['Content-Type']").value(";text/html"));
-
-        mockMvc.perform(post("/api/v1/private-storage/upload-policy")
-                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "type", "DM_FILE",
-                                "fileName", "payload.xml",
-                                "contentType", "application/xml",
-                                "sessionId", SeedData.SESSION_MARCUS_SARAH
-                        ))))
-                .andExpect(status().isOk());
+    void uploadPolicy_leadingSemicolonAndXmlMime_returns400() throws Exception {
+        for (String mime : new String[]{";text/html", "application/xml", "text/xml"}) {
+            mockMvc.perform(post("/api/v1/private-storage/upload-policy")
+                            .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "type", "DM_FILE",
+                                    "fileName", "payload.xml",
+                                    "contentType", mime,
+                                    "sessionId", SeedData.SESSION_MARCUS_SARAH
+                            ))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
+        }
     }
 
     /**
-     * [BUG REPRO] Demonstrates cross-team and foreign-membership IDOR on {@code MESSAGE_FILE} upload policy
-     * inherited from {@code MessagePolicy.validateCanCreateMessage}.
+     * Verifies cross-team membership IDOR on {@code MESSAGE_FILE} upload policy is blocked with HTTP 400.
      *
      * <p><b>Request / Input:</b> Michael (Team 2 only, with Team 2 membership) requests a {@code MESSAGE_FILE}
      * upload policy targeting Team 1 Channel 1 ({@code 7650002000001}).</p>
-     * <p><b>Expected Output (Correct Spec):</b> HTTP {@code 400/403} rejecting cross-team upload.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} returning a valid signed policy for Team 1's channel.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 400 Bad Request} with {@code error = "BUSINESS_RULE_VIOLATION"}.</p>
      */
     @Test
-    void bug_uploadPolicy_messageFile_crossTeamMembershipBypass() throws Exception {
+    void uploadPolicy_messageFile_crossTeamMembership_returns400() throws Exception {
         mockMvc.perform(post("/api/v1/private-storage/upload-policy")
                         .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2)
                         .header("X-Membership-Id", SeedData.MBS_MICHAEL_TEAM2_LEADER)
@@ -245,20 +233,22 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                                 "contentType", "application/pdf",
                                 "channelId", SeedData.CHANNEL_T1_GENERAL
                         ))))
-                .andExpect(status().isOk());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("BUSINESS_RULE_VIOLATION"));
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code sanitizeFileName} rejects benign filenames containing consecutive dots
-     * (e.g., {@code "draft..final.pdf"}).
+     * Verifies benign filenames containing consecutive dots (e.g., {@code "draft..final.pdf"})
+     * are accepted and safely collapsed to a single dot so download path checks remain intact.
      *
-     * <p><b>Request / Input:</b> {@code POST /api/v1/private-storage/upload-policy} with {@code fileName="draft..final.pdf"}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Allowed or sanitized safely (not a directory traversal).</p>
-     * <p><b>Actual Output (BUG):</b> Rejected with HTTP {@code 400 Bad Request}.</p>
+     * <p><b>Request / Input:</b> {@code POST /api/v1/private-storage/upload-policy} for {@code DM_FILE}
+     * on Session 1 with {@code fileName = "draft..final.pdf"}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK}; generated {@code key} starts with
+     * {@code sessions/7650008000001/}, ends with {@code _draft.final.pdf}, and contains no {@code ".."}.</p>
      */
     @Test
-    void bug_uploadPolicy_benignDoubleDotFilename_rejectedWith400() throws Exception {
-        mockMvc.perform(post("/api/v1/private-storage/upload-policy")
+    void uploadPolicy_benignDoubleDotFilename_sanitizedAndAcceptedWith200() throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/v1/private-storage/upload-policy")
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -267,7 +257,15 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                                 "contentType", "application/pdf",
                                 "sessionId", SeedData.SESSION_MARCUS_SARAH
                         ))))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Map<String, String> policy = objectMapper.readValue(
+                res.getResponse().getContentAsString(), new TypeReference<>() {});
+        assertThat(policy.get("key"))
+                .startsWith("sessions/" + SeedData.SESSION_MARCUS_SARAH + "/")
+                .endsWith("_draft.final.pdf")
+                .doesNotContain("..");
     }
 
     /**

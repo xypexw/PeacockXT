@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 @Component
 @Slf4j
@@ -36,6 +37,9 @@ public class PrivateStorageUploader {
     private static final long MIN_FILE_SIZE = 1L;
     private static final long MAX_FILE_SIZE = 50L * 1024 * 1024; // 50 MB
 
+    private static final Pattern MIME_TYPE_PATTERN =
+            Pattern.compile("^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$");
+
     private static final Set<String> BLOCKED_CONTENT_TYPES = Set.of(
             "text/html",
             "application/xhtml+xml",
@@ -44,7 +48,9 @@ public class PrivateStorageUploader {
             "text/javascript",
             "application/x-javascript",
             "text/ecmascript",
-            "application/ecmascript"
+            "application/ecmascript",
+            "application/xml", // [FIX BUG 1] Chặn XML có thể nhúng script qua XHTML namespace
+            "text/xml"
     );
 
     private final MinioClient minioClient;
@@ -110,11 +116,16 @@ public class PrivateStorageUploader {
             throw new BusinessLogicException("contentType is required");
         }
         String normalized = contentType.trim().toLowerCase(Locale.ROOT);
+        // [FIX BUG 1] Đổi > 0 thành >= 0 để ";text/html" bị cắt thành chuỗi rỗng "" và bị chặn ngay.
         int semicolonIdx = normalized.indexOf(';');
-        if (semicolonIdx > 0) {
+        if (semicolonIdx >= 0) {
             normalized = normalized.substring(0, semicolonIdx).trim();
         }
-        if (!normalized.contains("/") || BLOCKED_CONTENT_TYPES.contains(normalized)) {
+
+        // [FIX BUG 1] Bắt buộc đúng cú pháp MIME (type/subtype) và chặn luôn mọi biến thể +xml (trừ Office docx/xlsx không có +xml).
+        if (!MIME_TYPE_PATTERN.matcher(normalized).matches()
+                || BLOCKED_CONTENT_TYPES.contains(normalized)
+                || normalized.endsWith("+xml")) {
             throw new BusinessLogicException("Content-Type is invalid or blocked for security reasons: " + contentType);
         }
         return normalized;
