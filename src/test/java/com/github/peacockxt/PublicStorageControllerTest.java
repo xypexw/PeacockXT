@@ -1,6 +1,6 @@
 package com.github.peacockxt;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,16 +29,17 @@ class PublicStorageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * Verifies issuing a {@code USER_AVATAR} upload policy returns signed WebP form fields, persists a 35-minute
-     * Redis ticket, and enables a real multipart upload directly to MinIO {@code peacock-bucket-public}.
+     * Verifies issuing a {@code USER_AVATAR} upload policy returns standard S3 {@code {uploadUrl, fields}}
+     * signed for WebP, persists a 35-minute Redis ticket, and enables a real multipart upload directly to
+     * MinIO {@code peacock-bucket-public} using {@code fields} verbatim.
      *
      * <p><b>Request / Input:</b> {@code POST /api/v1/public-storage/upload-policy} with
      * {@code X-User-Id: 7650000000001} and JSON {@code {"type": "USER_AVATAR"}}, followed by real
-     * multipart POST to MinIO (stripping {@code uploadUrl}).</p>
-     * <p><b>Expected Output:</b> Policy HTTP {@code 200 OK} with {@code key} matching
-     * {@code avatars/7650000000001/*.webp}, {@code Content-Type="image/webp"},
-     * {@code uploadUrl="/peacock-bucket-public"}, Redis ticket TTL <= 35 min; MinIO returns HTTP {@code 204 No Content}
-     * and object exists via {@code statObject}.</p>
+     * multipart POST of {@code fields} verbatim to {@code uploadUrl}.</p>
+     * <p><b>Expected Output:</b> Policy HTTP {@code 200 OK} with {@code uploadUrl="/peacock-bucket-public"},
+     * {@code fields.key} matching {@code avatars/7650000000001/*.webp}, {@code fields['Content-Type']="image/webp"},
+     * no {@code uploadUrl} inside {@code fields}, Redis ticket TTL <= 35 min; MinIO returns HTTP
+     * {@code 204 No Content} and object exists via {@code statObject}.</p>
      */
     @Test
     void uploadPolicy_userAvatar_issuesValidWebpPolicyAndRealMinioUploadSucceeds() throws Exception {
@@ -47,15 +48,19 @@ class PublicStorageControllerTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("type", "USER_AVATAR"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$['Content-Type']").value("image/webp"))
-                .andExpect(jsonPath("$['x-amz-meta-type']").value("USER_AVATAR"))
                 .andExpect(jsonPath("$.uploadUrl").value("/" + PUBLIC_BUCKET))
+                .andExpect(jsonPath("$.fields['Content-Type']").value("image/webp"))
+                .andExpect(jsonPath("$.fields['x-amz-meta-type']").value("USER_AVATAR"))
+                .andExpect(jsonPath("$.fields.uploadUrl").doesNotExist())
                 .andReturn();
 
-        Map<String, String> policy = objectMapper.readValue(
-                result.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(policy.get("key")).startsWith("avatars/" + SeedData.USER_MARCUS_ADMIN + "/").endsWith(".webp");
-        String ticketId = policy.get("x-amz-meta-ticket");
+        UploadPolicyResponse policy = objectMapper.readValue(
+                result.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(policy.uploadUrl()).isEqualTo("/" + PUBLIC_BUCKET);
+        assertThat(policy.fields()).doesNotContainKey("uploadUrl");
+        String objectKey = policy.fields().get("key");
+        assertThat(objectKey).startsWith("avatars/" + SeedData.USER_MARCUS_ADMIN + "/").endsWith(".webp");
+        String ticketId = policy.fields().get("x-amz-meta-ticket");
         assertThat(ticketId).isNotBlank();
 
         String ticketKey = RedisKey.UPLOAD_TICKET.build(ticketId);
@@ -64,37 +69,41 @@ class PublicStorageControllerTest extends AbstractIntegrationTest {
         assertThat(ttlSec).isNotNull().isPositive().isLessThanOrEqualTo(35 * 60L);
 
         HttpResponse<String> minioResp = postMultipartToMinio(
-                policy, true, "RIFFxxxxWEBPVP8 ".getBytes(), "avatar.webp", null);
+                policy, "RIFFxxxxWEBPVP8 ".getBytes(), "avatar.webp", null);
         assertThat(minioResp.statusCode()).isEqualTo(204);
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isTrue();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code PublicStorageUploader} mixes {@code uploadUrl} into the flat S3
-     * {@code PostPolicy} map: a client posting all returned keys verbatim without manually stripping
-     * {@code uploadUrl} receives HTTP {@code 403 Forbidden} from MinIO.
+     * Verifies {@code PublicStorageUploader} strictly separates {@code uploadUrl} from the signed S3
+     * {@code fields} map so clients forwarding every key in {@code fields} verbatim to {@code uploadUrl}
+     * succeed without hitting MinIO {@code 403 Extra input fields}.
      *
-     * <p><b>Request / Input:</b> Issue {@code USER_AVATAR} policy, then send ALL returned fields including
-     * {@code uploadUrl} as multipart fields to MinIO.</p>
-     * <p><b>Expected Output (Correct Spec):</b> {@code uploadUrl} should be separated from {@code fields} in response JSON.</p>
-     * <p><b>Actual Output (BUG):</b> MinIO rejects upload with HTTP {@code 403 Forbidden} ({@code Extra input fields}).</p>
+     * <p><b>Request / Input:</b> Issue {@code USER_AVATAR} policy, verify {@code fields} excludes
+     * {@code uploadUrl}, and POST all {@code fields} verbatim to MinIO.</p>
+     * <p><b>Expected Output:</b> {@code uploadUrl} equals {@code "/peacock-bucket-public"}, {@code fields}
+     * has no {@code uploadUrl} key, and MinIO accepts the upload with HTTP {@code 204 No Content}.</p>
      */
     @Test
-    void bug_uploadPolicy_postingFlatPolicyMapWithoutStrippingUploadUrl_rejected403ByMinio() throws Exception {
+    void uploadPolicy_separatesUploadUrlFromSignedFields_verbatimFieldsUploadSucceeds204() throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/public-storage/upload-policy")
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("type", "USER_AVATAR"))))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploadUrl").value("/" + PUBLIC_BUCKET))
+                .andExpect(jsonPath("$.fields").isMap())
+                .andExpect(jsonPath("$.fields.uploadUrl").doesNotExist())
                 .andReturn();
 
-        Map<String, String> policy = objectMapper.readValue(
-                result.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                result.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(policy.fields()).doesNotContainKey("uploadUrl");
 
         HttpResponse<String> minioResp = postMultipartToMinio(
-                policy, false, "RIFFxxxxWEBPVP8 ".getBytes(), "avatar.webp", null);
-        assertThat(minioResp.statusCode()).isEqualTo(403);
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isFalse();
+                policy, "RIFFxxxxWEBPVP8 ".getBytes(), "avatar.webp", null);
+        assertThat(minioResp.statusCode()).isEqualTo(204);
+        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.fields().get("key"))).isTrue();
     }
 
     /**
@@ -118,27 +127,30 @@ class PublicStorageControllerTest extends AbstractIntegrationTest {
                                 "emojiName", "party_cat_01"
                         ))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$['x-amz-meta-type']").value("SERVER_EMOJI"))
+                .andExpect(jsonPath("$.uploadUrl").value("/" + PUBLIC_BUCKET))
+                .andExpect(jsonPath("$.fields['x-amz-meta-type']").value("SERVER_EMOJI"))
+                .andExpect(jsonPath("$.fields.uploadUrl").doesNotExist())
                 .andReturn();
 
-        Map<String, String> policy = objectMapper.readValue(
-                result.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(policy.get("key")).startsWith("emojis/" + SeedData.TEAM_PHOENIX_DEV + "/").endsWith(".webp");
+        UploadPolicyResponse policy = objectMapper.readValue(
+                result.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        String objectKey = policy.fields().get("key");
+        assertThat(objectKey).startsWith("emojis/" + SeedData.TEAM_PHOENIX_DEV + "/").endsWith(".webp");
 
         // Wrong Content-Type rejected by MinIO PostPolicy
         HttpResponse<String> wrongMime = postMultipartToMinio(
-                policy, true, "png-bytes".getBytes(), "cat.png", "image/png");
+                policy, "png-bytes".getBytes(), "cat.png", "image/png");
         assertThat(wrongMime.statusCode()).isEqualTo(403);
 
         // Oversized (> 1 MB) rejected by MinIO PostPolicy
         byte[] oversized = new byte[1_048_577];
-        HttpResponse<String> tooBig = postMultipartToMinio(policy, true, oversized, "big.webp", null);
+        HttpResponse<String> tooBig = postMultipartToMinio(policy, oversized, "big.webp", null);
         assertThat(tooBig.statusCode()).isIn(400, 403);
 
         // Valid WebP succeeds
-        HttpResponse<String> valid = postMultipartToMinio(policy, true, "webp-ok".getBytes(), "cat.webp", null);
+        HttpResponse<String> valid = postMultipartToMinio(policy, "webp-ok".getBytes(), "cat.webp", null);
         assertThat(valid.statusCode()).isEqualTo(204);
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isTrue();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
     }
 
     /**
@@ -226,18 +238,26 @@ class PublicStorageControllerTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates {@code PublicStorageUploader.getDownloadUrl} strips only one leading slash
-     * (so {@code ///a.webp} yields {@code /peacock-bucket-public///a.webp}) and endpoint requires no {@code X-User-Id}.
+     * Verifies {@code PublicStorageUploader.getDownloadUrl} strips all leading slashes and rejects
+     * slash-only or consecutive-slash paths.
      *
-     * <p><b>Request / Input:</b> {@code GET /api/v1/public-storage/download-url?objectName=///a.webp} with no headers.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Normalize multiple leading slashes and match documented auth headers.</p>
-     * <p><b>Actual Output (BUG):</b> HTTP {@code 200 OK} with {@code {"url": "/peacock-bucket-public///a.webp"}}.</p>
+     * <p><b>Request / Input:</b> {@code GET /api/v1/public-storage/download-url} with
+     * {@code objectName = "///a.webp"}, {@code "///"}, and {@code "a//b.webp"}.</p>
+     * <p><b>Expected Output:</b> {@code "///a.webp"} normalizes to HTTP {@code 200 OK} with
+     * {@code {"url": "/peacock-bucket-public/a.webp"}}; {@code "///"} and {@code "a//b.webp"} return
+     * HTTP {@code 400 Bad Request}.</p>
      */
     @Test
-    void bug_getDownloadUrl_multipleLeadingSlashesNotNormalized() throws Exception {
+    void getDownloadUrl_normalizesMultipleLeadingSlashesAndRejectsSlashOnlyOrDoubleSlashes() throws Exception {
         mockMvc.perform(get("/api/v1/public-storage/download-url")
                         .param("objectName", "///a.webp"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.url").value("/" + PUBLIC_BUCKET + "///a.webp"));
+                .andExpect(jsonPath("$.url").value("/" + PUBLIC_BUCKET + "/a.webp"));
+
+        for (String bad : new String[]{"///", "a//b.webp"}) {
+            mockMvc.perform(get("/api/v1/public-storage/download-url")
+                            .param("objectName", bad))
+                    .andExpect(status().isBadRequest());
+        }
     }
 }

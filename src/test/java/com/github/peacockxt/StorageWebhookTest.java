@@ -1,7 +1,7 @@
 package com.github.peacockxt;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.github.peacockxt.dto.event.InternalEvent;
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import jakarta.servlet.ServletException;
@@ -126,19 +126,21 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of("type", "USER_AVATAR"))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> policy = objectMapper.readValue(
-                policyRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                policyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        String objectKey = policy.fields().get("key");
+        String ticketId = policy.fields().get("x-amz-meta-ticket");
 
         HttpResponse<String> uploadResp = postMultipartToMinio(
-                policy, true, "new-avatar-webp".getBytes(), "avatar.webp", null);
+                policy, "new-avatar-webp".getBytes(), "avatar.webp", null);
         assertThat(uploadResp.statusCode()).isEqualTo(204);
 
         String webhookBody = buildMinioWebhookPayload(
                 "s3:ObjectCreated:Post",
                 PUBLIC_BUCKET,
-                encodeObjectKey(policy.get("key")),
+                encodeObjectKey(objectKey),
                 15L,
-                policy.get("x-amz-meta-ticket"),
+                ticketId,
                 "USER_AVATAR"
         );
 
@@ -151,11 +153,11 @@ class StorageWebhookTest extends AbstractIntegrationTest {
 
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT avatar_url FROM `user` WHERE user_id = ?", String.class, SeedData.USER_MARCUS_ADMIN))
-                .isEqualTo(policy.get("key"));
+                .isEqualTo(objectKey);
         assertThat(stringRedisTemplate.hasKey(profileKey)).isFalse();
-        assertThat(stringRedisTemplate.hasKey(RedisKey.UPLOAD_TICKET.build(policy.get("x-amz-meta-ticket")))).isFalse();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.UPLOAD_TICKET.build(ticketId))).isFalse();
         assertThat(minioObjectExists(PUBLIC_BUCKET, oldAvatar)).isFalse();
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isTrue();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
     }
 
     /**
@@ -183,18 +185,20 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> policy = objectMapper.readValue(
-                policyRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                policyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        String objectKey = policy.fields().get("key");
+        String ticketId = policy.fields().get("x-amz-meta-ticket");
 
-        assertThat(postMultipartToMinio(policy, true, "emoji-webp".getBytes(), "wave.webp", null).statusCode())
+        assertThat(postMultipartToMinio(policy, "emoji-webp".getBytes(), "wave.webp", null).statusCode())
                 .isEqualTo(204);
 
         String webhookBody = buildMinioWebhookPayload(
                 "s3:ObjectCreated:Post",
                 PUBLIC_BUCKET,
-                encodeObjectKey(policy.get("key")),
+                encodeObjectKey(objectKey),
                 10L,
-                policy.get("x-amz-meta-ticket"),
+                ticketId,
                 "SERVER_EMOJI"
         );
 
@@ -213,7 +217,7 @@ class StorageWebhookTest extends AbstractIntegrationTest {
         String dbImageUrl = jdbcTemplate.queryForObject(
                 "SELECT image_url FROM `custom_emoji` WHERE team_id = ? AND emoji_name = 'test_wave'",
                 String.class, SeedData.TEAM_PHOENIX_DEV);
-        assertThat(dbImageUrl).isEqualTo(policy.get("key"));
+        assertThat(dbImageUrl).isEqualTo(objectKey);
         assertThat(stringRedisTemplate.opsForHash().hasKey(
                 RedisKey.TEAM_EMOJIS.build(SeedData.TEAM_PHOENIX_DEV), "test_wave")).isTrue();
     }
@@ -243,18 +247,20 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> policy = objectMapper.readValue(
-                policyRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                policyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        String objectKey = policy.fields().get("key");
+        String ticketId = policy.fields().get("x-amz-meta-ticket");
 
-        assertThat(postMultipartToMinio(policy, true, "%PDF-1.4".getBytes(), "report.pdf", null).statusCode())
+        assertThat(postMultipartToMinio(policy, "%PDF-1.4".getBytes(), "report.pdf", null).statusCode())
                 .isEqualTo(204);
 
         String webhookBody = buildMinioWebhookPayload(
                 "s3:ObjectCreated:Post",
                 PRIVATE_BUCKET,
-                encodeObjectKey(policy.get("key")),
+                encodeObjectKey(objectKey),
                 2048L,
-                policy.get("x-amz-meta-ticket"),
+                ticketId,
                 "MESSAGE_FILE"
         );
 
@@ -276,7 +282,7 @@ class StorageWebhookTest extends AbstractIntegrationTest {
         var json = objectMapper.readTree(latestContent);
         assertThat(json.get("type").asText()).isEqualTo("pdf");
         assertThat(json.get("contentPayload").asText()).isEqualTo("Q4 PDF");
-        assertThat(json.get("fileKey").asText()).isEqualTo(policy.get("key"));
+        assertThat(json.get("fileKey").asText()).isEqualTo(objectKey);
         assertThat(json.get("fileName").asText()).isEqualTo("report.pdf");
         assertThat(json.get("mimeType").asText()).isEqualTo("application/pdf");
         assertThat(json.get("fileSize").asLong()).isEqualTo(2048L);
@@ -307,9 +313,9 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> dmPolicy = objectMapper.readValue(
-                dmPolicyRes.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(postMultipartToMinio(dmPolicy, true, "png".getBytes(), "snap.png", null).statusCode()).isEqualTo(204);
+        UploadPolicyResponse dmPolicy = objectMapper.readValue(
+                dmPolicyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(postMultipartToMinio(dmPolicy, "png".getBytes(), "snap.png", null).statusCode()).isEqualTo(204);
 
         InternalEvent<?> dmEvent = captureRabbitEvent(
                 WebsocketDestination.PRIVATE_SESSION.getDestination(SeedData.SESSION_MARCUS_SARAH), () ->
@@ -318,8 +324,8 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(buildMinioWebhookPayload(
                                                 "s3:ObjectCreated:Post", PRIVATE_BUCKET,
-                                                encodeObjectKey(dmPolicy.get("key")), 512L,
-                                                dmPolicy.get("x-amz-meta-ticket"), "DM_FILE")))
+                                                encodeObjectKey(dmPolicy.fields().get("key")), 512L,
+                                                dmPolicy.fields().get("x-amz-meta-ticket"), "DM_FILE")))
                                 .andExpect(status().isOk())
         );
         assertThat(dmEvent).isNotNull();
@@ -346,9 +352,9 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> cmtPolicy = objectMapper.readValue(
-                cmtPolicyRes.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(postMultipartToMinio(cmtPolicy, true, "mp4".getBytes(), "demo.mp4", null).statusCode()).isEqualTo(204);
+        UploadPolicyResponse cmtPolicy = objectMapper.readValue(
+                cmtPolicyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(postMultipartToMinio(cmtPolicy, "mp4".getBytes(), "demo.mp4", null).statusCode()).isEqualTo(204);
 
         InternalEvent<?> cmtEvent = captureRabbitEvent(
                 WebsocketDestination.POST.getDestination(SeedData.POST_T1_MAIN), () ->
@@ -357,8 +363,8 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                                         .contentType(MediaType.APPLICATION_JSON)
                                         .content(buildMinioWebhookPayload(
                                                 "s3:ObjectCreated:Post", PRIVATE_BUCKET,
-                                                encodeObjectKey(cmtPolicy.get("key")), 4096L,
-                                                cmtPolicy.get("x-amz-meta-ticket"), "COMMENT_FILE")))
+                                                encodeObjectKey(cmtPolicy.fields().get("key")), 4096L,
+                                                cmtPolicy.fields().get("x-amz-meta-ticket"), "COMMENT_FILE")))
                                 .andExpect(status().isOk())
         );
         assertThat(cmtEvent).isNotNull();
@@ -435,8 +441,8 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of("type", "USER_AVATAR"))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> policy = objectMapper.readValue(
-                policyRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                policyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
 
         String tamperedKey = "avatars/" + SeedData.USER_SARAH_LEADER_T1 + "/hijack.webp";
         putMinioTextObject(PUBLIC_BUCKET, tamperedKey, "evil", "image/webp");
@@ -445,7 +451,7 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(buildMinioWebhookPayload("s3:ObjectCreated:Post", PUBLIC_BUCKET,
-                                encodeObjectKey(tamperedKey), 4L, policy.get("x-amz-meta-ticket"), "USER_AVATAR")))
+                                encodeObjectKey(tamperedKey), 4L, policy.fields().get("x-amz-meta-ticket"), "USER_AVATAR")))
                 .andExpect(status().isOk());
 
         assertThat(minioObjectExists(PUBLIC_BUCKET, tamperedKey)).isFalse();
@@ -474,16 +480,18 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of("type", "USER_AVATAR"))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> policy = objectMapper.readValue(
-                policyRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        UploadPolicyResponse policy = objectMapper.readValue(
+                policyRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        String objectKey = policy.fields().get("key");
+        String ticketId = policy.fields().get("x-amz-meta-ticket");
 
-        assertThat(postMultipartToMinio(policy, true, "valid-avatar".getBytes(), "a.webp", null).statusCode())
+        assertThat(postMultipartToMinio(policy, "valid-avatar".getBytes(), "a.webp", null).statusCode())
                 .isEqualTo(204);
 
         String webhookBody = buildMinioWebhookPayload(
                 "s3:ObjectCreated:Post", PUBLIC_BUCKET,
-                encodeObjectKey(policy.get("key")), 12L,
-                policy.get("x-amz-meta-ticket"), "USER_AVATAR");
+                encodeObjectKey(objectKey), 12L,
+                ticketId, "USER_AVATAR");
 
         // Delivery #1 commits DB & keeps MinIO object
         mockMvc.perform(post("/api/minio/webhook")
@@ -491,7 +499,7 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(webhookBody))
                 .andExpect(status().isOk());
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isTrue();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
 
         // Delivery #2 (retry): ticket already gone -> deletes committed MinIO object!
         mockMvc.perform(post("/api/minio/webhook")
@@ -500,10 +508,10 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                         .content(webhookBody))
                 .andExpect(status().isOk());
 
-        assertThat(minioObjectExists(PUBLIC_BUCKET, policy.get("key"))).isFalse();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isFalse();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT avatar_url FROM `user` WHERE user_id = ?", String.class, SeedData.USER_MARCUS_ADMIN))
-                .isEqualTo(policy.get("key"));
+                .isEqualTo(objectKey);
     }
 
     /**

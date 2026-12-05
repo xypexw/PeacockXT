@@ -2,6 +2,7 @@ package com.github.peacockxt.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.dto.request.BatchDownloadRequest;
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.infrastructure.cache.models.*;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.infrastructure.storage.PrivateStorageUploader;
@@ -72,7 +73,7 @@ public class PrivateStorageController {
      * and returns a locked PostPolicy bound to the server-generated objectKey and ticketId.
      */
     @PostMapping("/upload-policy")
-    public ResponseEntity<Map<String, String>> getUploadPolicy(
+    public ResponseEntity<UploadPolicyResponse> getUploadPolicy(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader(value = "X-Membership-Id", required = false) Long membershipId,
             @RequestBody PrivateUploadPolicyRequest request
@@ -132,7 +133,7 @@ public class PrivateStorageController {
         }
 
         // Validate contentType before persisting the ticket so invalid MIME requests leave zero stale Redis state.
-        Map<String, String> policyData = storageUploader.getUploadPolicy(
+        UploadPolicyResponse policyData = storageUploader.getUploadPolicy(
                 objectKey, normalizedType, ticketId, request.contentType()
         );
 
@@ -149,7 +150,7 @@ public class PrivateStorageController {
         ticket.put("replyToId", request.replyToId());
         ticket.put("fileName", safeFileName);
         ticket.put("caption", request.caption());
-        ticket.put("contentType", policyData.get("Content-Type"));
+        ticket.put("contentType", policyData.fields().get("Content-Type"));
 
         saveUploadTicket(ticketId, ticket);
         return ResponseEntity.ok(policyData);

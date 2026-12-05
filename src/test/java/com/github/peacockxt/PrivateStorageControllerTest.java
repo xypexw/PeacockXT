@@ -1,6 +1,7 @@
 package com.github.peacockxt;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,25 +60,29 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                                 "caption", "See attached"
                         ))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$['Content-Type']").value("application/pdf"))
-                .andExpect(jsonPath("$['x-amz-meta-type']").value("MESSAGE_FILE"))
                 .andExpect(jsonPath("$.uploadUrl").value("/" + PRIVATE_BUCKET))
+                .andExpect(jsonPath("$.fields['Content-Type']").value("application/pdf"))
+                .andExpect(jsonPath("$.fields['x-amz-meta-type']").value("MESSAGE_FILE"))
+                .andExpect(jsonPath("$.fields.uploadUrl").doesNotExist())
                 .andReturn();
 
-        Map<String, String> policy = objectMapper.readValue(
-                result.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(policy.get("key"))
+        UploadPolicyResponse policy = objectMapper.readValue(
+                result.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(policy.uploadUrl()).isEqualTo("/" + PRIVATE_BUCKET);
+        assertThat(policy.fields()).doesNotContainKey("uploadUrl");
+        String objectKey = policy.fields().get("key");
+        assertThat(objectKey)
                 .startsWith("channels/" + SeedData.CHANNEL_T1_GENERAL + "/")
                 .endsWith("_Q1_Report__final_.pdf");
 
-        String ticketKey = RedisKey.UPLOAD_TICKET.build(policy.get("x-amz-meta-ticket"));
+        String ticketKey = RedisKey.UPLOAD_TICKET.build(policy.fields().get("x-amz-meta-ticket"));
         Long ttlSec = stringRedisTemplate.getExpire(ticketKey, TimeUnit.SECONDS);
         assertThat(ttlSec).isNotNull().isPositive().isLessThanOrEqualTo(15 * 60L);
 
         HttpResponse<String> minioResp = postMultipartToMinio(
-                policy, true, "%PDF-1.4 sample".getBytes(), "Q1_Report__final_.pdf", null);
+                policy, "%PDF-1.4 sample".getBytes(), "Q1_Report__final_.pdf", null);
         assertThat(minioResp.statusCode()).isEqualTo(204);
-        assertThat(minioObjectExists(PRIVATE_BUCKET, policy.get("key"))).isTrue();
+        assertThat(minioObjectExists(PRIVATE_BUCKET, objectKey)).isTrue();
     }
 
     /**
@@ -105,9 +110,11 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> dmPolicy = objectMapper.readValue(
-                dmRes.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(dmPolicy.get("key")).startsWith("sessions/" + SeedData.SESSION_MARCUS_SARAH + "/");
+        UploadPolicyResponse dmPolicy = objectMapper.readValue(
+                dmRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(dmPolicy.uploadUrl()).isEqualTo("/" + PRIVATE_BUCKET);
+        assertThat(dmPolicy.fields()).doesNotContainKey("uploadUrl");
+        assertThat(dmPolicy.fields().get("key")).startsWith("sessions/" + SeedData.SESSION_MARCUS_SARAH + "/");
 
         // Non-participant DM_FILE -> 400
         mockMvc.perform(post("/api/v1/private-storage/upload-policy")
@@ -134,9 +141,11 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        Map<String, String> cmtPolicy = objectMapper.readValue(
-                cmtRes.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(cmtPolicy.get("key")).startsWith("posts/" + SeedData.POST_T1_MAIN + "/");
+        UploadPolicyResponse cmtPolicy = objectMapper.readValue(
+                cmtRes.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(cmtPolicy.uploadUrl()).isEqualTo("/" + PRIVATE_BUCKET);
+        assertThat(cmtPolicy.fields()).doesNotContainKey("uploadUrl");
+        assertThat(cmtPolicy.fields().get("key")).startsWith("posts/" + SeedData.POST_T1_MAIN + "/");
 
         // READER COMMENT_FILE -> 400
         mockMvc.perform(post("/api/v1/private-storage/upload-policy")
@@ -260,9 +269,9 @@ class PrivateStorageControllerTest extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        Map<String, String> policy = objectMapper.readValue(
-                res.getResponse().getContentAsString(), new TypeReference<>() {});
-        assertThat(policy.get("key"))
+        UploadPolicyResponse policy = objectMapper.readValue(
+                res.getResponse().getContentAsString(), UploadPolicyResponse.class);
+        assertThat(policy.fields().get("key"))
                 .startsWith("sessions/" + SeedData.SESSION_MARCUS_SARAH + "/")
                 .endsWith("_draft.final.pdf")
                 .doesNotContain("..");

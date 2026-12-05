@@ -3,6 +3,7 @@ package com.github.peacockxt;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.configuration.RabbitMQDirectConfig;
 import com.github.peacockxt.dto.event.InternalEvent;
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import io.minio.BucketExistsArgs;
 import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
@@ -298,17 +299,18 @@ public abstract class AbstractIntegrationTest {
 
     /**
      * Executes a genuine S3 Presigned POST {@code multipart/form-data} upload directly against the
-     * Testcontainers MinIO/Silo server using the form fields returned by {@code upload-policy}.
+     * Testcontainers MinIO/Silo server using the {@link UploadPolicyResponse} returned by {@code upload-policy}.
+     * <p>
+     * All entries in {@code policyResponse.fields()} are forwarded verbatim without stripping any keys,
+     * matching standard S3 browser/client {@code FormData} submission to {@code policyResponse.uploadUrl()}.
      *
-     * @param policyMap           form fields returned by {@code /upload-policy}
-     * @param stripUploadUrl      when {@code true}, strips {@code uploadUrl} before building multipart parts
+     * @param policyResponse      response returned by {@code /upload-policy} ({@code uploadUrl} + signed {@code fields})
      * @param fileBytes           payload bytes for the {@code file} part
      * @param fileName            filename attribute on the {@code file} part
      * @param overrideContentType optional override for {@code Content-Type} form field (null keeps policy value)
      */
     protected HttpResponse<String> postMultipartToMinio(
-            Map<String, String> policyMap,
-            boolean stripUploadUrl,
+            UploadPolicyResponse policyResponse,
             byte[] fileBytes,
             String fileName,
             String overrideContentType
@@ -317,11 +319,9 @@ public abstract class AbstractIntegrationTest {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] crlf = "\r\n".getBytes(StandardCharsets.UTF_8);
 
-        for (Map.Entry<String, String> entry : policyMap.entrySet()) {
+        Map<String, String> fields = policyResponse.fields();
+        for (Map.Entry<String, String> entry : fields.entrySet()) {
             String key = entry.getKey();
-            if (stripUploadUrl && "uploadUrl".equals(key)) {
-                continue;
-            }
             String value = ("Content-Type".equals(key) && overrideContentType != null)
                     ? overrideContentType
                     : entry.getValue();
@@ -333,7 +333,7 @@ public abstract class AbstractIntegrationTest {
 
         String partContentType = overrideContentType != null
                 ? overrideContentType
-                : policyMap.getOrDefault("Content-Type", "application/octet-stream");
+                : fields.getOrDefault("Content-Type", "application/octet-stream");
         baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
         baos.write(("Content-Disposition: form-data; name=\"file\"; filename=\"" + fileName + "\"\r\n")
                 .getBytes(StandardCharsets.UTF_8));
@@ -342,8 +342,7 @@ public abstract class AbstractIntegrationTest {
         baos.write(crlf);
         baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
-        String uploadPath = policyMap.get("uploadUrl");
-        URI targetUri = URI.create(getMinioEndpoint() + uploadPath);
+        URI targetUri = URI.create(getMinioEndpoint() + policyResponse.uploadUrl());
         HttpRequest request = HttpRequest.newBuilder(targetUri)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(baos.toByteArray()))

@@ -1,5 +1,6 @@
 package com.github.peacockxt.infrastructure.storage;
 
+import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.models.customexception.BusinessLogicException;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
@@ -27,7 +28,6 @@ public class PrivateStorageUploader {
 
     private static final String CONTENT_TYPE_FIELD = "Content-Type";
     private static final String OBJECT_KEY_FIELD = "key";
-    private static final String UPLOAD_URL_FIELD = "uploadUrl";
     private static final String META_TYPE_FIELD = "x-amz-meta-type";
     private static final String META_TICKET_FIELD = "x-amz-meta-ticket";
 
@@ -95,17 +95,17 @@ public class PrivateStorageUploader {
     /**
      * Generates a locked PostPolicy formData payload for private attachments (max 50 MB).
      */
-    public Map<String, String> getUploadPolicy(String objectKey, String metaType, String ticketId, String contentType) {
+    public UploadPolicyResponse getUploadPolicy(String objectKey, String metaType, String ticketId, String contentType) {
         String normalizedContentType = validateAndNormalizeContentType(contentType);
         try {
             PostPolicy policy = buildUploadPolicy(objectKey, metaType, ticketId, normalizedContentType);
-            Map<String, String> formData = new LinkedHashMap<>(minioClient.getPresignedPostFormData(policy));
-            formData.put(OBJECT_KEY_FIELD, objectKey);
-            formData.put(CONTENT_TYPE_FIELD, normalizedContentType);
-            formData.put(META_TYPE_FIELD, metaType);
-            formData.put(META_TICKET_FIELD, ticketId);
-            formData.put(UPLOAD_URL_FIELD, normalizeBaseUrl(publicBaseUrl) + "/" + bucketName);
-            return formData;
+            Map<String, String> fields = new LinkedHashMap<>(minioClient.getPresignedPostFormData(policy));
+            fields.put(OBJECT_KEY_FIELD, objectKey);
+            fields.put(CONTENT_TYPE_FIELD, normalizedContentType);
+            fields.put(META_TYPE_FIELD, metaType);
+            fields.put(META_TICKET_FIELD, ticketId);
+            String uploadUrl = normalizeBaseUrl(publicBaseUrl) + "/" + bucketName;
+            return new UploadPolicyResponse(uploadUrl, fields);
         } catch (Exception exception) {
             throw new RuntimeException("Failed to generate private upload policy: " + exception.getMessage(), exception);
         }
