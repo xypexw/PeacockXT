@@ -4,7 +4,6 @@ import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
-import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -18,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -461,19 +459,19 @@ class StorageWebhookTest extends AbstractIntegrationTest {
     }
 
     /**
-     * [BUG REPRO] Demonstrates destructive data-loss bug on duplicate/retried MinIO webhook delivery:
-     * because {@code UPLOAD_TICKET} is deleted via {@code GETDEL} on delivery #1, an at-least-once retry #2
-     * sees {@code ticketJson == null} and deletes the valid, already-committed object from MinIO, leaving a
-     * dangling reference in MySQL.
+     * Verifies duplicate/retried MinIO webhook delivery is idempotent and preserves
+     * the already-committed object, while still deleting a hijacked object replaying the same ticket.
      *
-     * <p><b>Request / Input:</b> Complete valid {@code USER_AVATAR} upload + webhook #1 (committed), then replay
-     * the identical webhook payload #2.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Webhook retry should be idempotent and NOT delete committed objects.</p>
-     * <p><b>Actual Output (BUG):</b> Delivery #2 returns {@code 200 OK} and DELETES the committed avatar object from MinIO
-     * while {@code user.avatar_url} in MySQL still points to the deleted key.</p>
+     * <p><b>Request / Input:</b>
+     * 1) Complete valid {@code USER_AVATAR} upload + webhook delivery #1 (committed);
+     * 2) Replay the identical webhook payload #2 (duplicate retry);
+     * 3) Upload a rogue object under another key and replay the consumed {@code ticketId}.</p>
+     * <p><b>Expected Output:</b> All deliveries return HTTP {@code 200 OK ("Received")}; duplicate retry preserves
+     * the committed MinIO object and MySQL {@code avatar_url}; tampered replay deletes the rogue object
+     * while keeping the committed object intact.</p>
      */
     @Test
-    void bug_webhook_duplicateRetryDelivery_destroysAlreadyCommittedMinioObject() throws Exception {
+    void webhook_duplicateRetryDelivery_preservesCommittedObjectAndBlocksTamperedReplay() throws Exception {
         MvcResult policyRes = mockMvc.perform(post("/api/v1/public-storage/upload-policy")
                         .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -493,46 +491,63 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                 encodeObjectKey(objectKey), 12L,
                 ticketId, "USER_AVATAR");
 
-        // Delivery #1 commits DB & keeps MinIO object
+        // Delivery #1: commits DB & keeps MinIO object
         mockMvc.perform(post("/api/minio/webhook")
                         .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(webhookBody))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(content().string("Received"));
         assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
 
-        // Delivery #2 (retry): ticket already gone -> deletes committed MinIO object!
+        // Delivery #2 (duplicate retry): ignored safely, object remains intact
         mockMvc.perform(post("/api/minio/webhook")
                         .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(webhookBody))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(content().string("Received"));
 
-        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isFalse();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT avatar_url FROM `user` WHERE user_id = ?", String.class, SeedData.USER_MARCUS_ADMIN))
                 .isEqualTo(objectKey);
+
+        // Tampered replay: reusing the consumed ticketId with a different key must STILL delete the rogue file
+        String rogueKey = "avatars/" + SeedData.USER_SARAH_LEADER_T1 + "/replay-hijack.webp";
+        putMinioTextObject(PUBLIC_BUCKET, rogueKey, "evil", "image/webp");
+        mockMvc.perform(post("/api/minio/webhook")
+                        .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(buildMinioWebhookPayload(
+                                "s3:ObjectCreated:Post", PUBLIC_BUCKET,
+                                encodeObjectKey(rogueKey), 4L,
+                                ticketId, "USER_AVATAR")))
+                .andExpect(status().isOk());
+
+        assertThat(minioObjectExists(PUBLIC_BUCKET, rogueKey)).isFalse();
+        assertThat(minioObjectExists(PUBLIC_BUCKET, objectKey)).isTrue();
     }
 
     /**
-     * [BUG REPRO] Demonstrates malformed percent-encoding in {@code s3.object.key} causes an uncaught
-     * {@link IllegalArgumentException} inside {@code URLDecoder.decode}, crashing the webhook handler with HTTP 500.
+     * Verifies malformed percent-encoding in {@code s3.object.key} is skipped gracefully
+     * returning HTTP 200 without crashing the webhook handler.
      *
-     * <p><b>Request / Input:</b> Authenticated {@code POST /api/minio/webhook} with {@code s3.object.key = "channels/1/100%ZZ.pdf"}.</p>
-     * <p><b>Expected Output (Correct Spec):</b> Gracefully skip/log malformed record without crashing batch.</p>
-     * <p><b>Actual Output (BUG):</b> Uncaught {@code IllegalArgumentException} propagates from {@code URLDecoder.decode}.</p>
+     * <p><b>Request / Input:</b> Authenticated {@code POST /api/minio/webhook} with
+     * {@code s3.object.key = "channels/1/100%ZZ.pdf"}.</p>
+     * <p><b>Expected Output:</b> HTTP {@code 200 OK ("Received")} without throwing an uncaught exception.</p>
      */
     @Test
-    void bug_webhook_malformedPercentEncodingInObjectKey_throwsIllegalArgumentException() throws Exception {
+    void webhook_malformedPercentEncodingInObjectKey_skippedGracefullyWith200() throws Exception {
         String badKeyPayload = buildMinioWebhookPayload(
                 "s3:ObjectCreated:Put", PRIVATE_BUCKET, "channels/1/100%ZZ.pdf", 10L, "t1", "MESSAGE_FILE");
 
-        assertThatThrownBy(() -> mockMvc.perform(post("/api/minio/webhook")
-                .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(badKeyPayload)))
-                .isInstanceOf(ServletException.class)
-                .hasCauseInstanceOf(IllegalArgumentException.class);
+        mockMvc.perform(post("/api/minio/webhook")
+                        .header("Authorization", "Bearer " + TEST_WEBHOOK_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badKeyPayload))
+                .andExpect(status().isOk())
+                .andExpect(content().string("Received"));
     }
 
     /**
