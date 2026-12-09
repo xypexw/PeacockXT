@@ -6,6 +6,8 @@ import com.github.peacockxt.service.message.CreateMessageService;
 import com.github.peacockxt.service.message.DeleteMessageService;
 import com.github.peacockxt.service.message.EditMessageService;
 import com.github.peacockxt.service.message.ReadMessageService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -26,8 +28,15 @@ public class MessageController {
     private final DeleteMessageService deleteMessageService;
 
     // DTO Requests
-    public record CreateMessageRequest(String content, Long replyId) {}
-    public record EditMessageRequest(String content) {}
+    public record CreateMessageRequest(
+            @NotBlank(message = "Message content must not be null or blank")
+            String content,
+            Long replyId
+    ) {}
+    public record EditMessageRequest(
+            @NotBlank(message = "Message content must not be null or blank")
+            String content
+    ) {}
 
     // --- GET: Retrieve message list ---
     @GetMapping
@@ -51,7 +60,7 @@ public class MessageController {
             @PathVariable Long channelId,
             @RequestHeader("X-User-Id") Long senderId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody CreateMessageRequest request
+            @Valid @RequestBody CreateMessageRequest request
     ) {
         createMessageService.createMessage(
                 senderId,
@@ -72,7 +81,7 @@ public class MessageController {
             @PathVariable Long messageId,
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody EditMessageRequest request
+            @Valid @RequestBody EditMessageRequest request
     ) {
         editMessageService.editMessage(messageId, request.content(), channelId, userId, membershipId);
         return ResponseEntity.ok().build();

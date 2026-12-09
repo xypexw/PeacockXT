@@ -6,6 +6,8 @@ import com.github.peacockxt.service.post.CreatePostService;
 import com.github.peacockxt.service.post.DeletePostService;
 import com.github.peacockxt.service.post.ReadPostService;
 import com.github.peacockxt.service.post.UpdatePostService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -26,8 +28,16 @@ public class PostController {
     private final DeletePostService deletePostService;
 
     // --- DTO Requests:
-    public record CreatePostRequest(String title, String description) {}
-    public record UpdatePostRequest(String title, String description) {}
+    public record CreatePostRequest(
+            @NotBlank(message = "Post title must not be blank")
+            String title,
+            String description
+    ) {}
+    public record UpdatePostRequest(
+            @NotBlank(message = "Post title must not be blank")
+            String title,
+            String description
+    ) {}
 
     // 1. READ POST LIST (GET)
     // URL: GET /api/v1/teams/10/posts?cursorPostId=5
@@ -68,7 +78,7 @@ public class PostController {
             @PathVariable Long teamId,
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody CreatePostRequest request
+            @Valid @RequestBody CreatePostRequest request
     ) {
         createPostService.createPost(
                 userId,
@@ -90,7 +100,7 @@ public class PostController {
             @PathVariable Long postId,
             @RequestHeader("X-User-Id") Long updaterId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody UpdatePostRequest request
+            @Valid @RequestBody UpdatePostRequest request
     ) {
         updatePostService.updatePost(
                 postId,

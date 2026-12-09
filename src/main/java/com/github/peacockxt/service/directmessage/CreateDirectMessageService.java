@@ -43,7 +43,7 @@ public class CreateDirectMessageService {
 
     @Transactional
     public void createDirectMessage(Long senderId, String content, Long replyToId, Long privateSessionId) {
-        validateCreate(senderId, content, replyToId, privateSessionId);
+        validateCreate(senderId, replyToId, privateSessionId);
         DirectMessage directMessage = directMessageBuilder(senderId, content, replyToId, privateSessionId);
         directMessageRepository.save(directMessage);
 
@@ -104,12 +104,7 @@ public class CreateDirectMessageService {
                 .build();
     }
 
-    private void validateCreate(Long senderId, String content, Long replyToId, Long privateSessionId) {
-        // Reject null or blank content instead of persisting NULL to the database
-        if (content == null || content.isBlank()) {
-            throw new BusinessLogicException("Message content must not be blank");
-        }
-
+    private void validateCreate(Long senderId, Long replyToId, Long privateSessionId) {
         if (!userProvider.hasUser(senderId)) {
             throw new BusinessLogicException("user does not exist");
         }

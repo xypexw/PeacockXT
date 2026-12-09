@@ -41,7 +41,7 @@ class MessageControllerTest extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(30)))
                 .andExpect(jsonPath("$[0].messageId").isString())
-                .andExpect(jsonPath("$[0].createAt").isArray())
+                .andExpect(jsonPath("$[0].createAt").isString())
                 .andReturn();
 
         var a1 = objectMapper.readTree(p1.getResponse().getContentAsString());

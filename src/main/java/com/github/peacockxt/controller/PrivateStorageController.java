@@ -10,6 +10,8 @@ import com.github.peacockxt.models.customexception.BusinessLogicException;
 import com.github.peacockxt.policy.CommentPolicy;
 import com.github.peacockxt.policy.MessagePolicy;
 import com.github.peacockxt.service.provider.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
@@ -58,8 +60,11 @@ public class PrivateStorageController {
     private final CommentProvider commentProvider;
 
     public record PrivateUploadPolicyRequest(
+            @NotBlank(message = "Upload type is required")
             String type,
+            @NotBlank(message = "fileName is required")
             String fileName,
+            @NotBlank(message = "contentType is required")
             String contentType,
             Long channelId,
             Long sessionId,
@@ -76,11 +81,8 @@ public class PrivateStorageController {
     public ResponseEntity<UploadPolicyResponse> getUploadPolicy(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader(value = "X-Membership-Id", required = false) Long membershipId,
-            @RequestBody PrivateUploadPolicyRequest request
+            @Valid @RequestBody PrivateUploadPolicyRequest request
     ) {
-        if (request == null || request.type() == null || request.type().isBlank()) {
-            throw new BusinessLogicException("Upload type is required");
-        }
         String safeFileName = sanitizeFileName(request.fileName());
         String normalizedType = request.type().trim().toUpperCase(Locale.ROOT);
         String ticketId = UUID.randomUUID().toString();
@@ -177,12 +179,8 @@ public class PrivateStorageController {
     public ResponseEntity<?> getBatchDownloadUrls(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader(value = "X-Membership-Id", required = false) Long membershipId,
-            @RequestBody BatchDownloadRequest request
+            @Valid @RequestBody BatchDownloadRequest request
     ) {
-        if (request == null || request.getObjectNames() == null || request.getObjectNames().isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "The objectNames list must not be empty"));
-        }
-
         List<String> uniqueKeys = new ArrayList<>(new LinkedHashSet<>(request.getObjectNames()));
         if (uniqueKeys.size() > MAX_BATCH_LIMIT) {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)

@@ -8,6 +8,7 @@ import com.github.peacockxt.service.team.CreateTeamService;
 import com.github.peacockxt.service.team.DeleteTeamService;
 import com.github.peacockxt.service.team.ReadTeamService;
 import com.github.peacockxt.service.team.UpdateTeamService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -45,7 +46,7 @@ public class TeamController {
     public ResponseEntity<Void> createTeam(
             @RequestHeader("X-Idempotency-Key") String idempotencyKey,
             @RequestHeader("X-User-Id") Long userId,
-            @RequestBody CreateTeamRequest request
+            @Valid @RequestBody CreateTeamRequest request
     ) {
         createTeamService.createTeam(
                 userId,

@@ -14,26 +14,8 @@ public class CommentPolicy {
     private static final String READER_ROLE = "READER";
 
     /**
-     * Validates standard comment creation ({@code CreateCommentService}):
-     * checks write permissions, non-blank content, and same-post {@code replyToId} ownership.
-     */
-    public void validateCreateComment(Long userId,
-                                      CacheMembership membership,
-                                      CachePost post,
-                                      String content,
-                                      Long replyToId,
-                                      CacheComment replyTarget) {
-        // Reject null/blank content in the policy to return HTTP 400 instead of hitting a DB NOT NULL constraint (HTTP 500)
-        if (content == null || content.isBlank()) {
-            throw new BusinessLogicException("Comment content must not be blank");
-        }
-
-        validateCreateComment(userId, membership, post, replyToId, replyTarget);
-    }
-
-    /**
-     * Validates upload-policy issuance ({@code PrivateStorageController}) where final comment text is not yet
-     * present, while still enforcing comment permissions and blocking cross-post/cross-team {@code replyToId} IDOR.
+     * Validates comment creation and upload-policy issuance ({@code CreateCommentService} &
+     * {@code PrivateStorageController}): checks write permissions and blocks cross-post/cross-team {@code replyToId} IDOR.
      */
     public void validateCreateComment(Long userId,
                                       CacheMembership membership,
@@ -81,13 +63,7 @@ public class CommentPolicy {
     public void validateUpdateComment(Long userId,
                                       CacheMembership membership,
                                       CachePost post,
-                                      Comment comment,
-                                      String newContent) {
-        // Reject null/blank updated content early to prevent DB NOT NULL errors (HTTP 500)
-        if (newContent == null || newContent.isBlank()) {
-            throw new BusinessLogicException("Comment content must not be blank");
-        }
-
+                                      Comment comment) {
         if (comment == null || DELETED_STATUS.equals(comment.getStatus())) {
             throw new BusinessLogicException("Comment not found or deleted");
         }

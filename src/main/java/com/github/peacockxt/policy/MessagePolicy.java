@@ -40,18 +40,16 @@ public class MessagePolicy {
     }
 
     /**
-     * Full validation for {@code CreateMessageService}: enforces channel/membership permissions,
-     * rejects null/blank content, and prevents cross-channel/cross-team {@code replyId} leaks.
+     * Full validation for {@code CreateMessageService}: enforces channel/membership permissions
+     * and prevents cross-channel/cross-team {@code replyId} leaks.
      */
     public void validateCanCreateMessage(
             Long channelId,
             Long membershipId,
             Long userId,
-            String content,
             Long replyId
     ) {
         validateCanCreateMessage(channelId, membershipId, userId);
-        validateContentNotBlank(content);
 
         if (replyId != null) {
             CacheMessage replyTarget = messageProvider.getMessage(replyId);
@@ -62,18 +60,16 @@ public class MessagePolicy {
     }
 
     /**
-     * Enforces 4-layer edit authorization:
+     * Enforces 3-layer edit authorization:
      * 1) Active channel with user/membership ownership and team binding.
      * 2) Message belongs to {@code channelId} (blocks cross-channel IDOR).
      * 3) Author-only edit, non-READER role, and non-DELETED message (prevents tombstone resurrection).
-     * 4) Non-null, non-blank content.
      */
     public void validateCanEditMessage(
             Long channelId,
             Message message,
             Long userId,
-            Long membershipId,
-            String content
+            Long membershipId
     ) {
         CacheChannel channel = validateActiveChannel(channelId);
         validateUserAndMembership(channel, membershipId, userId);
@@ -87,13 +83,10 @@ public class MessagePolicy {
         if (teamPermission.isReader(membershipId, userId)) {
             throw new BusinessLogicException("editing message is not allowed for reader membership");
         }
-        // 3) Reject edits on soft-deleted messages and validate content
+        // 3) Reject edits on soft-deleted messages
         if (DELETED_STATUS.equals(message.getStatus())) {
             throw new BusinessLogicException("Cannot edit a deleted message");
         }
-        validateContentNotBlank(content);
-
-        validateContentNotBlank(content);
     }
 
     /**
@@ -176,13 +169,6 @@ public class MessagePolicy {
         // Prevent cross-channel IDOR via mismatched channelId and messageId
         if (!Objects.equals(channelId, message.getChannelId())) {
             throw new BusinessLogicException("Message does not belong to this channel");
-        }
-    }
-
-    private void validateContentNotBlank(String content) {
-        // Reject null/blank content before hitting the DB NOT NULL constraint (HTTP 400 instead of 500)
-        if (content == null || content.isBlank()) {
-            throw new BusinessLogicException("Message content must not be null or blank");
         }
     }
 }

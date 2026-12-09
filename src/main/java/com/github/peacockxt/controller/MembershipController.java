@@ -8,6 +8,7 @@ import com.github.peacockxt.service.membership.CreateMembershipService;
 import com.github.peacockxt.service.membership.DeleteMembershipService;
 import com.github.peacockxt.service.membership.ReadMembershipService;
 import com.github.peacockxt.service.membership.UpdateMembershipService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -77,7 +78,7 @@ public class MembershipController {
             @RequestHeader("X-Idempotency-Key") String idempotencyKey,
             @PathVariable Long teamId,
             @RequestHeader("X-User-Id") Long adminUserId,
-            @RequestBody CreateMembershipRequest request
+            @Valid @RequestBody CreateMembershipRequest request
     ) {
         // Note: Currently createMembership does not accept requester ID, but consider passing
         // adminUserId in the future to enforce role-based access control (RBAC).
@@ -99,7 +100,7 @@ public class MembershipController {
             @PathVariable Long membershipId, // Target membership ID to update
             @RequestHeader("X-Membership-Id") Long updaterMembershipId, // Requester's membership ID (Admin)
             @RequestHeader("X-User-Id") Long updaterId, // Requester's user ID
-            @RequestBody UpdateMembershipRequest request
+            @Valid @RequestBody UpdateMembershipRequest request
     ) {
         updateMembershipService.updateMembership(
                 membershipId,

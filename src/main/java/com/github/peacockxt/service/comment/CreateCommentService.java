@@ -49,8 +49,8 @@ public class CreateCommentService {
         // Only fetch replyTarget when replyToId is provided to avoid unnecessary Redis/DB lookups
         CacheComment replyTarget = (replyToId != null) ? commentProvider.getComment(replyToId) : null;
 
-        // Validate permissions, non-blank content, and same-post reply target in policy
-        commentPolicy.validateCreateComment(userId, membership, post, content, replyToId, replyTarget);
+        // Validate permissions and same-post reply target in policy
+        commentPolicy.validateCreateComment(userId, membership, post, replyToId, replyTarget);
 
         Comment comment = commentBuilder(userId, postId, content, replyToId);
         commentRepository.save(comment);

@@ -42,7 +42,7 @@ public class UpdatePostService {
     public void updatePost(Long postId, Long updaterId, String title,
                            String description, Long membershipId, Long teamId) {
         Post post = postRepository.findById(postId).orElse(null);
-        validateCanUpdate(post, updaterId, membershipId, teamId , title );
+        validateCanUpdate(post, updaterId, membershipId, teamId);
         assert post != null;
         post.setStatus(updatedStatus);
         post.setUpdateAt(LocalDateTime.now());
@@ -79,10 +79,7 @@ public class UpdatePostService {
     /**
      * Self-contained guard specific to UpdatePostService (decoupled from PostPolicy).
      */
-    private void validateCanUpdate(Post post, Long updaterId, Long membershipId, Long teamId, String title) {
-        if (title == null || title.isBlank()) {
-            throw new BusinessLogicException("Post title must not be blank");
-        }
+    private void validateCanUpdate(Post post, Long updaterId, Long membershipId, Long teamId) {
         if (updaterId == null || !userProvider.hasUser(updaterId)) {
             throw new BusinessLogicException("user does not exist");
         }

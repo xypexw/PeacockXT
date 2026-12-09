@@ -40,10 +40,8 @@ public class UpdateCommentService {
         CacheMembership membership = membershipProvider.getMembership(membershipId);
         CachePost post = postProvider.getPost(postId);
 
-        // Policy enforces non-blank newContent and postId ownership binding
-        commentPolicy.validateUpdateComment(userId, membership, post, comment, newContent);
-
-        comment.setContent(newContent);
+        // Policy enforces permissions and postId ownership binding
+        commentPolicy.validateUpdateComment(userId, membership, post, comment);
 
         comment.setContent(newContent);
         comment.setStatus(EDITED_STATUS);

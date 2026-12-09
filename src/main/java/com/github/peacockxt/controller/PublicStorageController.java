@@ -10,6 +10,8 @@ import com.github.peacockxt.repository.implementation.CustomEmojiRepository;
 import com.github.peacockxt.service.provider.MembershipProvider;
 import com.github.peacockxt.service.provider.TeamProvider;
 import com.github.peacockxt.service.provider.UserProvider;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
@@ -47,6 +49,7 @@ public class PublicStorageController {
     private final CustomEmojiRepository customEmojiRepository;
 
     public record PublicUploadPolicyRequest(
+            @NotBlank(message = "Upload type is required")
             String type,
             Long teamId,
             String emojiName
@@ -59,11 +62,8 @@ public class PublicStorageController {
     @PostMapping("/upload-policy")
     public ResponseEntity<UploadPolicyResponse> getUploadPolicy(
             @RequestHeader("X-User-Id") Long userId,
-            @RequestBody PublicUploadPolicyRequest request
+            @Valid @RequestBody PublicUploadPolicyRequest request
     ) {
-        if (request == null || request.type() == null || request.type().isBlank()) {
-            throw new BusinessLogicException("Upload type is required");
-        }
         if (!userProvider.hasUser(userId)) {
             throw new BusinessLogicException("User does not exist");
         }

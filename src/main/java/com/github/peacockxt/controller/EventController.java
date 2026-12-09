@@ -6,6 +6,7 @@ import com.github.peacockxt.dto.response.EventResponse;
 import com.github.peacockxt.service.event.CreateEventService;
 import com.github.peacockxt.service.event.DeleteEventService;
 import com.github.peacockxt.service.event.ReadEventService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.HttpStatus;
@@ -45,7 +46,7 @@ public class EventController {
             @RequestHeader(value = "X-User-Id", required = false) Long userId,
             // Accept X-Membership-Id alongside X-User-Id to leverage MembershipProvider cache
             @RequestHeader(value = "X-Membership-Id", required = false) Long membershipId,
-            @RequestBody CreateEventRequest request
+            @Valid @RequestBody CreateEventRequest request
     ) {
         createEventService.createEvent(
                 request.title(),

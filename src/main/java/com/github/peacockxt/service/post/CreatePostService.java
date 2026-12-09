@@ -47,7 +47,7 @@ public class CreatePostService {
 
     @Transactional
     public void createPost(Long userId, Long teamId, Long membershipId, String title, String description) {
-        validateCanCreate(userId, membershipId, teamId , title);
+        validateCanCreate(userId, membershipId, teamId);
         Post post = postBuilder(teamId, title, description, userId);
         postRepository.save(post);
         localEventDispatcher.dispatchToRabbitMQ(internalEventBuilder(post, teamId));
@@ -111,11 +111,7 @@ public class CreatePostService {
     /**
      * Self-contained guard specific to CreatePostService (decoupled from PostPolicy).
      */
-    private void validateCanCreate(Long userId, Long membershipId, Long teamId, String title) {
-        // [FIX BUG 500] Reject null/blank title upfront to return HTTP 400 instead of an SQL NOT NULL error.
-        if (title == null || title.isBlank()) {
-            throw new BusinessLogicException("Post title must not be blank");
-        }
+    private void validateCanCreate(Long userId, Long membershipId, Long teamId) {
         if (userId == null || !userProvider.hasUser(userId)) {
             throw new BusinessLogicException("user does not exist");
         }

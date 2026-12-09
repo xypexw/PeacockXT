@@ -8,6 +8,7 @@ import com.github.peacockxt.service.comment.CreateCommentService;
 import com.github.peacockxt.service.comment.DeleteCommentService;
 import com.github.peacockxt.service.comment.ReadCommentService;
 import com.github.peacockxt.service.comment.UpdateCommentService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -50,7 +51,7 @@ public class CommentController {
             @PathVariable Long postId,
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody CreateCommentRequest request
+            @Valid @RequestBody CreateCommentRequest request
     ) {
         createCommentService.createComment(
                 userId,
@@ -72,7 +73,7 @@ public class CommentController {
             @PathVariable Long commentId,
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Membership-Id") Long membershipId,
-            @RequestBody UpdateCommentRequest request
+            @Valid @RequestBody UpdateCommentRequest request
     ) {
         updateCommentService.updateComment(
                 userId,

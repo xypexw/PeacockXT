@@ -35,11 +35,6 @@ public class UpdateDirectMessageService {
     @Transactional
     public void updatedDirectMessage(Long directMessageId, Long privateSessionId,
                                      Long currentUserId, String content) {
-        // Reject null or blank content on edit
-        if (content == null || content.isBlank()) {
-            throw new BusinessLogicException("Message content must not be blank");
-        }
-
         CachePrivateSession privateSession = privateSessionProvider.getPrivateSession(privateSessionId);
         if (privateSession == null) {
             throw new BusinessLogicException("session not found");

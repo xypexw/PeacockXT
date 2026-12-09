@@ -38,12 +38,6 @@ public class CreateTeamService {
 
     @Transactional
     public void createTeam(Long userId, String description, String name, String type) {
-
-        // Reject null or blank team name early to return HTTP 400 instead of hitting a SQL NOT NULL error (500)
-        if (name == null || name.isBlank()) {
-            throw new BusinessLogicException("Team name must not be blank");
-        }
-
         if (userId == null || !userProvider.hasUser(userId)) {
             throw new BusinessLogicException("User not exist");
         }

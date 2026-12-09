@@ -42,6 +42,7 @@ public class ReadMembershipService {
         membershipResponse.setMembershipId(membership.getMembershipId());
         membershipResponse.setRole(membership.getRole());
         membershipResponse.setUserId(membership.getUserId());
+        membershipResponse.setTeamId(membership.getTeamId());
         return membershipResponse;
     }
 
@@ -136,6 +137,7 @@ public class ReadMembershipService {
         return memberships.stream().map(m -> MembershipResponse.builder()
                 .membershipId(m.getMembershipId())
                 .userId(m.getUserId())
+                .teamId(m.getTeamId())
                 .role(m.getRole())
                 .build()
         ).toList();

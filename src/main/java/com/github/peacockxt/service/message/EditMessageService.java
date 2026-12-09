@@ -32,7 +32,7 @@ public class EditMessageService {
     @Transactional
     public void editMessage(Long messageId, String content, Long channelId, Long userId, Long membershipId) {
         Message message = messageRepository.getMessagesByMessageId(messageId);
-        messagePolicy.validateCanEditMessage(channelId, message, userId, membershipId, content);
+        messagePolicy.validateCanEditMessage(channelId, message, userId, membershipId);
         message.setStatus(EDITED_STATUS);
         message.setUpdateAt(LocalDateTime.now());
         message.setContent(content);

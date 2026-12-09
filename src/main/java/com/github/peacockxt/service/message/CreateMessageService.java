@@ -38,8 +38,8 @@ public class CreateMessageService {
 
     @Transactional
     public void createMessage(Long senderId, String content, Long replyId, Long channelId, Long membershipId) {
-        // Use the 5-arg overload to also validate non-blank content and same-channel replyId
-        messagePolicy.validateCanCreateMessage(channelId, membershipId, senderId, content, replyId);
+        // Validate channel/membership permissions and same-channel replyId
+        messagePolicy.validateCanCreateMessage(channelId, membershipId, senderId, replyId);
 
         Message message = messageBuilder(senderId, content, replyId, channelId);
         messageRepository.save(message);

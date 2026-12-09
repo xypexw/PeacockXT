@@ -49,7 +49,7 @@ public class CreateEventService {
     public void createEvent(String title, String content, Long creatorId, Long membershipId,
                             LocalDateTime startTime, LocalDateTime endTime, Long teamId) {
 
-        validateCreate(title, creatorId, membershipId, startTime, endTime, teamId);
+        validateCreate(creatorId, membershipId, teamId);
 
         Event event = eventBuilder(title, content, creatorId, startTime, endTime, teamId);
         eventRepository.save(event);
@@ -79,21 +79,7 @@ public class CreateEventService {
     /**
      * Self-contained validation guard for event creation.
      */
-    private void validateCreate(String title, Long creatorId, Long membershipId,
-                                LocalDateTime startTime, LocalDateTime endTime, Long teamId) {
-        // Reject null or blank title early to return HTTP 400 instead of hitting a DB NOT NULL constraint (HTTP 500)
-        if (title == null || title.isBlank()) {
-            throw new BusinessLogicException("Event title must not be blank");
-        }
-
-        // Require both timestamps and enforce endTime > startTime
-        if (startTime == null || endTime == null) {
-            throw new BusinessLogicException("Event startTime and endTime are required");
-        }
-        if (!endTime.isAfter(startTime)) {
-            throw new BusinessLogicException("Event endTime must be after startTime");
-        }
-
+    private void validateCreate(Long creatorId, Long membershipId, Long teamId) {
         // Block creating events in non-existent or soft-deleted teams
         CacheTeam team = teamProvider.getTeam(teamId);
         if (team == null || DELETED_STATUS.equals(team.getStatus())) {
