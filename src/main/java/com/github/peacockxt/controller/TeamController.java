@@ -28,16 +28,24 @@ public class TeamController {
     private final UpdateTeamService updateTeamService;
     private final DeleteTeamService deleteTeamService;
 
-    // 1. READ TEAMS LIST VIA BULK API (GET)
+    // 1. READ TEAMS LIST VIA BULK API (GET) - filters out non-member / PENDING / DELETED memberships
     @GetMapping
     public ResponseEntity<List<TeamResponse>> getTeams(
             @RequestHeader(value = "X-User-Id", required = false) Long userId,
             @RequestParam List<Long> teamIds
     ) {
-        long startTime = System.currentTimeMillis();
         List<TeamResponse> responses = readTeamService.getTeamForBulkAPI(userId, teamIds);
-        log.debug("Read bulk teams completed in {} ms", (System.currentTimeMillis() - startTime));
         return ResponseEntity.ok(responses);
+    }
+
+    // 1.1 READ SINGLE TEAM (GET) - strictly rejects PENDING / DELETED / non-member with 403
+    @GetMapping("/{teamId}")
+    public ResponseEntity<TeamResponse> getTeamById(
+            @PathVariable Long teamId,
+            @RequestHeader(value = "X-User-Id", required = false) Long userId
+    ) {
+        TeamResponse response = readTeamService.getTeamById(userId, teamId);
+        return ResponseEntity.ok(response);
     }
 
     // 2. CREATE NEW TEAM (POST)
@@ -54,7 +62,7 @@ public class TeamController {
                 request.name(),
                 request.type()
         );
-        return ResponseEntity.status(HttpStatus.CREATED).build(); // 201 Created
+        return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 
     // 3. UPDATE TEAM (PUT)
@@ -72,7 +80,7 @@ public class TeamController {
                 request.description(),
                 request.type()
         );
-        return ResponseEntity.ok().build(); // 200 OK
+        return ResponseEntity.ok().build();
     }
 
     // 4. DELETE TEAM (DELETE)
@@ -82,14 +90,9 @@ public class TeamController {
             @RequestHeader("X-Idempotency-Key") String idempotencyKey,
             @PathVariable Long teamId,
             @RequestHeader("X-User-Id") Long userId,
-            // Receive role from BFF After The BFF Fetching
-            @RequestHeader("X-User-Role") String role
+            @RequestHeader(value = "X-User-Role", required = false) String role
     ) {
-        deleteTeamService.deleteTeam(
-                userId,
-                teamId,
-                role
-        );
-        return ResponseEntity.ok().build(); // 200 OK
+        deleteTeamService.deleteTeam(userId, teamId);
+        return ResponseEntity.ok().build();
     }
 }

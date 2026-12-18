@@ -3,65 +3,42 @@ package com.github.peacockxt.service.provider;
 import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
 import com.github.peacockxt.infrastructure.cache.models.CacheChannel;
 import com.github.peacockxt.models.Channel;
-import com.github.peacockxt.models.customexception.DatabaseException;
 import com.github.peacockxt.repository.implementation.ChannelRepository;
-import lombok.AllArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
+
 @Service
-@AllArgsConstructor
-@Slf4j
+@RequiredArgsConstructor
 public class ChannelProvider {
 
     private final ChannelRepository channelRepository;
     private final TeamChannelRedisDao teamChannelRedisDao;
 
-    public CacheChannel getChannel(Long channelId) {
-        if (channelId == null) return null;
-        try {
-            CacheChannel cachedChannel = teamChannelRedisDao.getChannelInfo(channelId);
-            if (cachedChannel != null) {
-                return cachedChannel;
-            }
-            Channel channel = channelRepository.getChannelByChannelId(channelId);
-            if (channel == null) {
-                return null;
-            }
-            CacheChannel cacheChannel = toCacheChannel(channel);
-            saveChannelInCache(cacheChannel);
-            return cacheChannel;
-        } catch (Exception e) {
-            throw new DatabaseException("Failed to query Channel from database for channelId: " + channelId, e);
+    public Optional<CacheChannel> findById(Long channelId) {
+        if (channelId == null) {
+            return Optional.empty();
         }
-    }
-
-    public boolean hasChannel(Long channelId) {
-        if (channelId == null) return false;
-        if (hasChannelInCache(channelId)) {
-            return true;
+        CacheChannel cached = teamChannelRedisDao.getChannelInfo(channelId);
+        if (cached != null) {
+            return Optional.of(cached);
         }
-        try {
-            Channel channel = channelRepository.getChannelByChannelId(channelId);
-            if (channel == null) {
-                return false;
-            }
-            saveChannelInCache(toCacheChannel(channel));
-            return true;
-        } catch (Exception e) {
-            throw new DatabaseException("Failed to query Channel from database for channelId: " + channelId, e);
+
+        Channel channel = channelRepository.getChannelByChannelId(channelId);
+        if (channel == null) {
+            return Optional.empty();
         }
+
+        CacheChannel cacheChannel = toCacheChannel(channel);
+        teamChannelRedisDao.saveChannelInfo(cacheChannel.getChannelId(), cacheChannel);
+        return Optional.of(cacheChannel);
     }
 
-    private boolean hasChannelInCache(Long channelId) {
-        return teamChannelRedisDao.hasChannelInfo(channelId);
-    }
-
-    private void saveChannelInCache(CacheChannel channel) {
-        teamChannelRedisDao.saveChannelInfo(channel.getChannelId(), channel);
-    }
-
-    private CacheChannel toCacheChannel(Channel channel) {
+    public static CacheChannel toCacheChannel(Channel channel) {
+        if (channel == null) {
+            return null;
+        }
         return CacheChannel.builder()
                 .channelId(channel.getChannelId())
                 .name(channel.getName())
