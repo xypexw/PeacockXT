@@ -15,37 +15,108 @@ import java.util.Optional;
 @Repository
 public interface MembershipRepository extends JpaRepository<Membership, Long> {
 
-    @Query("SELECT m.teamId FROM Membership m WHERE m.userId = :userId AND m.status = 'ACTIVE'")
+    // --- Projections ---
+
+    @Query("""
+            SELECT m.teamId
+            FROM Membership m
+            WHERE m.userId = :userId
+              AND m.status = 'ACTIVE'
+            """)
     List<Long> findActiveTeamIdsByUserId(@Param("userId") Long userId);
 
-    @Query("SELECT m.userId FROM Membership m WHERE m.teamId = :teamId AND m.status = 'ACTIVE'")
+    @Query("""
+            SELECT m.userId
+            FROM Membership m
+            WHERE m.teamId = :teamId
+              AND m.status = 'ACTIVE'
+            """)
     List<Long> findActiveUserIdsByTeamId(@Param("teamId") Long teamId);
 
-    @Query("SELECT m FROM Membership m WHERE m.userId = :userId AND m.teamId = :teamId")
-    Optional<Membership> findByUserIdAndTeamId(@Param("userId") Long userId, @Param("teamId") Long teamId);
+    // --- Lookups ---
 
-    @Query("SELECT m FROM Membership m WHERE m.userId = :userId AND m.teamId IN :teamIds")
-    List<Membership> findByUserIdAndTeamIdIn(@Param("userId") Long userId, @Param("teamIds") Collection<Long> teamIds);
+    Membership getMembershipByMembershipId(Long membershipId);
 
-    @Query("SELECT m FROM Membership m WHERE m.teamId = :teamId AND m.userId IN :userIds")
-    List<Membership> findByTeamIdAndUserIdIn(@Param("teamId") Long teamId, @Param("userIds") Collection<Long> userIds);
+    @Query("""
+            SELECT m
+            FROM Membership m
+            WHERE m.userId = :userId
+              AND m.teamId = :teamId
+            """)
+    Optional<Membership> findByUserIdAndTeamId(
+            @Param("userId") Long userId,
+            @Param("teamId") Long teamId
+    );
 
-    @Query("SELECT m FROM Membership m WHERE m.teamId = :teamId AND m.status = :status ORDER BY m.joinedAt ASC")
-    List<Membership> findByTeamIdAndStatus(@Param("teamId") Long teamId, @Param("status") String status);
+    @Query("""
+            SELECT m
+            FROM Membership m
+            WHERE m.userId = :userId
+              AND m.teamId IN :teamIds
+            """)
+    List<Membership> findByUserIdAndTeamIdIn(
+            @Param("userId") Long userId,
+            @Param("teamIds") Collection<Long> teamIds
+    );
 
-    @Query("SELECT m FROM Membership m WHERE m.teamId = :teamId AND m.status <> 'DELETED'")
+    @Query("""
+            SELECT m
+            FROM Membership m
+            WHERE m.teamId = :teamId
+              AND m.userId IN :userIds
+            """)
+    List<Membership> findByTeamIdAndUserIdIn(
+            @Param("teamId") Long teamId,
+            @Param("userIds") Collection<Long> userIds
+    );
+
+    @Query("""
+            SELECT m
+            FROM Membership m
+            WHERE m.teamId = :teamId
+              AND m.status = :status
+            ORDER BY m.joinedAt ASC
+            """)
+    List<Membership> findByTeamIdAndStatus(
+            @Param("teamId") Long teamId,
+            @Param("status") String status
+    );
+
+    @Query("""
+            SELECT m
+            FROM Membership m
+            WHERE m.teamId = :teamId
+              AND m.status <> 'DELETED'
+            """)
     List<Membership> findNonDeletedByTeamId(@Param("teamId") Long teamId);
 
-    @Query("SELECT COUNT(m) FROM Membership m WHERE m.teamId = :teamId AND m.role = :role AND m.status = :status")
+    // --- Aggregations ---
+
+    @Query("""
+            SELECT COUNT(m)
+            FROM Membership m
+            WHERE m.teamId = :teamId
+              AND m.role = :role
+              AND m.status = :status
+            """)
     long countByTeamIdAndRoleAndStatus(
             @Param("teamId") Long teamId,
             @Param("role") String role,
             @Param("status") String status
     );
 
-    @Modifying
-    @Query("UPDATE Membership m SET m.status = 'DELETED', m.updatedAt = :updatedAt WHERE m.teamId = :teamId AND m.status <> 'DELETED'")
-    int softDeleteAllByTeamId(@Param("teamId") Long teamId, @Param("updatedAt") LocalDateTime updatedAt);
+    // --- Updates ---
 
-    Membership getMembershipByMembershipId(Long membershipId);
+    @Modifying
+    @Query("""
+            UPDATE Membership m
+            SET m.status = 'DELETED',
+                m.updatedAt = :updatedAt
+            WHERE m.teamId = :teamId
+              AND m.status <> 'DELETED'
+            """)
+    int softDeleteAllByTeamId(
+            @Param("teamId") Long teamId,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
 }

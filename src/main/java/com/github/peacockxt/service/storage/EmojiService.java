@@ -73,8 +73,7 @@ public class EmojiService {
                 .destination(WebsocketDestination.TEAM.getDestination(teamId))
                 .build());
 
-        CacheCustomEmoji cacheEmoji = toCacheEmoji(customEmoji);
-        executeAfterCommit(() -> emojiRedisDao.saveEmoji(teamId, cacheEmoji));
+        executeAfterCommit(() -> emojiRedisDao.deleteAllTeamEmojis(teamId));
     }
 
     @Transactional

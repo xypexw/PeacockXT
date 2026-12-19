@@ -20,7 +20,11 @@ import com.github.peacockxt.service.provider.UserProvider;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Chốt kiểm soát quyền truy cập và trạng thái vòng đời dữ liệu tập trung duy nhất
@@ -345,5 +349,99 @@ public class AccessGuard {
             throw AppException.forbidden("You are not a participant of this private session");
         }
         return session;
+    }
+
+    /**
+     * Xác thực quyền đọc theo lô cho nhiều Channel, Post và PrivateSession trong một lượt batch
+     * (tránh N+1 Redis/SQL khi cấp hàng loạt presigned download URL).
+     *
+     * <p>Mỗi nhóm tài nguyên được đọc bằng 1 lượt {@code multiGet} (tối đa 1 SQL {@code IN} khi miss),
+     * và các {@code teamId} duy nhất gom từ Channel/Post chỉ được kiểm tra tư cách thành viên 1 lần.</p>
+     */
+    public void requireBatchResourceAccess(Long userId,
+                                           Collection<Long> channelIds,
+                                           Collection<Long> postIds,
+                                           Collection<Long> sessionIds) {
+        requireAuthenticatedUserId(userId);
+
+        Set<Long> requiredTeamIds = new LinkedHashSet<>();
+
+        if (channelIds != null && !channelIds.isEmpty()) {
+            for (Long channelId : channelIds) {
+                if (channelId == null || channelId <= 0) {
+                    throw AppException.badRequest("Valid channel ID is required");
+                }
+            }
+            Map<Long, CacheChannel> channels = channelProvider.findByIds(channelIds);
+            for (Long channelId : channelIds) {
+                CacheChannel channel = channels.get(channelId);
+                if (channel == null || EntityStatus.DELETED.matches(channel.getStatus())) {
+                    throw AppException.notFound("Channel not found");
+                }
+                requiredTeamIds.add(channel.getTeamId());
+            }
+        }
+
+        if (postIds != null && !postIds.isEmpty()) {
+            for (Long postId : postIds) {
+                if (postId == null || postId <= 0) {
+                    throw AppException.badRequest("Valid post ID is required");
+                }
+            }
+            Map<Long, CachePost> posts = postProvider.findByIds(postIds);
+            for (Long postId : postIds) {
+                CachePost post = posts.get(postId);
+                if (post == null || EntityStatus.DELETED.matches(post.getStatus())) {
+                    throw AppException.notFound("Post not found");
+                }
+                requiredTeamIds.add(post.getTeamId());
+            }
+        }
+
+        if (!requiredTeamIds.isEmpty()) {
+            if (requiredTeamIds.size() == 1) {
+                requireTeamMember(userId, requiredTeamIds.iterator().next());
+            } else {
+                for (Long teamId : requiredTeamIds) {
+                    if (teamId == null || teamId <= 0) {
+                        throw AppException.badRequest("Valid team ID is required");
+                    }
+                }
+                Map<Long, CacheTeam> teams = teamProvider.findByIds(requiredTeamIds);
+                for (Long teamId : requiredTeamIds) {
+                    CacheTeam team = teams.get(teamId);
+                    if (team == null || EntityStatus.DELETED.matches(team.getStatus())) {
+                        throw AppException.notFound("Team not found");
+                    }
+                }
+                Set<Long> activeTeamIds = membershipProvider.getActiveTeamIdsOfUser(userId);
+                for (Long teamId : requiredTeamIds) {
+                    if (!activeTeamIds.contains(teamId)) {
+                        // Fallback kiểm tra chi tiết 1 team không khớp để trả đúng thông báo (PENDING / non-member)
+                        requireTeamMember(userId, teamId);
+                    }
+                }
+            }
+        }
+
+        if (sessionIds != null && !sessionIds.isEmpty()) {
+            for (Long sessionId : sessionIds) {
+                if (sessionId == null || sessionId <= 0) {
+                    throw AppException.badRequest("Valid private session ID is required");
+                }
+            }
+            Map<Long, CachePrivateSession> sessions = privateSessionProvider.findByIds(sessionIds);
+            for (Long sessionId : sessionIds) {
+                CachePrivateSession session = sessions.get(sessionId);
+                if (session == null || EntityStatus.DELETED.matches(session.getStatus())) {
+                    throw AppException.notFound("Private session not found");
+                }
+                boolean isParticipant = Objects.equals(userId, session.getConnectorId())
+                        || Objects.equals(userId, session.getReceiverId());
+                if (!isParticipant) {
+                    throw AppException.forbidden("You are not a participant of this private session");
+                }
+            }
+        }
     }
 }

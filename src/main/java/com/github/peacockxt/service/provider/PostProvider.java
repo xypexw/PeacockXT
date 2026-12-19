@@ -7,8 +7,7 @@ import com.github.peacockxt.repository.implementation.PostRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.Collections;
-import java.util.Optional;
+import java.util.*;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +33,52 @@ public class PostProvider {
         CachePost cachePost = toCachePost(post);
         postRedisDao.savePostBatch(Collections.singletonList(cachePost));
         return Optional.of(cachePost);
+    }
+
+    public Map<Long, CachePost> findByIds(Collection<Long> postIds) {
+        if (postIds == null || postIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        List<Long> uniqueIds = postIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (uniqueIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        List<CachePost> cached = postRedisDao.getPostsBatch(uniqueIds);
+        Map<Long, CachePost> pool = new HashMap<>(uniqueIds.size());
+        if (cached != null) {
+            for (CachePost p : cached) {
+                if (p != null && p.getPostId() != null) {
+                    pool.put(p.getPostId(), p);
+                }
+            }
+        }
+
+        List<Long> missingIds = new ArrayList<>();
+        for (Long id : uniqueIds) {
+            if (!pool.containsKey(id)) {
+                missingIds.add(id);
+            }
+        }
+
+        if (!missingIds.isEmpty()) {
+            List<Post> fromDb = postRepository.getPostsByPostIdIn(missingIds);
+            List<CachePost> toCache = new ArrayList<>(fromDb.size());
+            for (Post entity : fromDb) {
+                CachePost cachePost = toCachePost(entity);
+                pool.put(cachePost.getPostId(), cachePost);
+                toCache.add(cachePost);
+            }
+            if (!toCache.isEmpty()) {
+                postRedisDao.savePostBatch(toCache);
+            }
+        }
+
+        return pool;
     }
 
     public static CachePost toCachePost(Post post) {
