@@ -35,7 +35,7 @@ public class ReadPostService {
 
         if (postIdsToFetch.isEmpty()) {
             if (cursorPostId == null) {
-                List<Long> dbIds = postRepository.findPostIdByTeamIdAndPostIdLessThanOrderByPostIdDesc(
+                List<Long> dbIds = postRepository.findActivePostIdsByTeamIdBeforeCursor(
                         teamId, Long.MAX_VALUE, PageRequest.of(0, CACHE_LIMIT)
                 );
                 if (dbIds == null || dbIds.isEmpty()) {
@@ -44,7 +44,7 @@ public class ReadPostService {
                 postRedisDao.savePostIndexes(dbIds, teamId);
                 postIdsToFetch = dbIds.subList(0, Math.min(dbIds.size(), LIMIT));
             } else {
-                List<Long> dbIds = postRepository.findPostIdByTeamIdAndPostIdLessThanOrderByPostIdDesc(
+                List<Long> dbIds = postRepository.findActivePostIdsByTeamIdBeforeCursor(
                         teamId, cursorPostId, PageRequest.of(0, LIMIT)
                 );
                 if (dbIds == null || dbIds.isEmpty()) {
@@ -76,7 +76,7 @@ public class ReadPostService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Post> missingPostsFromDb = postRepository.getPostsByPostIdIn(missingIds);
+            List<Post> missingPostsFromDb = postRepository.findAllById(missingIds);
             List<CachePost> toCache = new ArrayList<>(missingPostsFromDb.size());
             for (Post entity : missingPostsFromDb) {
                 CachePost cachePost = PostProvider.toCachePost(entity);

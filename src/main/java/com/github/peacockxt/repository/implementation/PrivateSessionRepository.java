@@ -6,18 +6,20 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.util.*;
+import java.util.List;
+import java.util.Optional;
 
 @Repository
-public interface PrivateSessionRepository extends JpaRepository<PrivateSession,Long> {
+public interface PrivateSessionRepository extends JpaRepository<PrivateSession, Long> {
 
-    @Query("select ps.id from PrivateSession ps where ps.connectorId = :userId OR ps.receiverId = :userId ORDER BY ps.id DESC")
-    List<Long> getPrivateSessionIdsByUserId(@Param("userId") Long userId );
+    @Query("""
+            SELECT ps.id
+            FROM PrivateSession ps
+            WHERE ps.connectorId = :userId
+               OR ps.receiverId = :userId
+            ORDER BY ps.id DESC
+            """)
+    List<Long> findSessionIdsByUserId(@Param("userId") Long userId);
 
-    @Query("SELECT ps FROM PrivateSession ps WHERE ps.connectorId = :connectorId AND ps.receiverId = :receiverId")
-    Optional<PrivateSession> findByConnectorIdAndReceiverId(@Param("connectorId") Long connectorId, @Param("receiverId") Long receiverId);
-
-    @Query("select ps from PrivateSession ps where ps.id IN :ids ")
-    List<PrivateSession> getPrivateSessionListByIds(@Param("ids")  List<Long> ids);
-    PrivateSession getPrivateSessionById(Long id);
+    Optional<PrivateSession> findByConnectorIdAndReceiverId(Long connectorId, Long receiverId);
 }

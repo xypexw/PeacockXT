@@ -66,7 +66,7 @@ public class PostProvider {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Post> fromDb = postRepository.getPostsByPostIdIn(missingIds);
+            List<Post> fromDb = postRepository.findAllById(missingIds);
             List<CachePost> toCache = new ArrayList<>(fromDb.size());
             for (Post entity : fromDb) {
                 CachePost cachePost = toCachePost(entity);

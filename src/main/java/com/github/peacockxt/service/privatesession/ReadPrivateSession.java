@@ -58,7 +58,7 @@ public class ReadPrivateSession {
         if (ids != null && !ids.isEmpty()) {
             return new ArrayList<>(ids);
         }
-        List<Long> result = privateSessionRepository.getPrivateSessionIdsByUserId(userId);
+        List<Long> result = privateSessionRepository.findSessionIdsByUserId(userId);
         if (result != null && !result.isEmpty()) {
             privateSessionRedisDao.saveAllSessionIdsToInbox(userId, result);
             return result;
@@ -89,7 +89,7 @@ public class ReadPrivateSession {
         }
 
         if (!missingIds.isEmpty()) {
-            List<PrivateSession> fromDb = privateSessionRepository.getPrivateSessionListByIds(missingIds);
+            List<PrivateSession> fromDb = privateSessionRepository.findAllById(missingIds);
             List<CachePrivateSession> toCache = new ArrayList<>(fromDb.size());
             for (PrivateSession entity : fromDb) {
                 CachePrivateSession cacheSession = PrivateSessionProvider.toCachePrivateSession(entity);

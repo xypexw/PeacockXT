@@ -32,7 +32,7 @@ public class UpdateCommentService {
     public void updateComment(Long userId, Long commentId, String newContent, Long postId) {
         accessGuard.requirePostAccess(userId, postId, null, true);
 
-        Comment comment = commentRepository.getCommentByCommentId(commentId);
+        Comment comment = commentRepository.findById(commentId).orElse(null);
         if (comment == null || !postId.equals(comment.getPostId())) {
             throw AppException.notFound("Comment not found in this post");
         }

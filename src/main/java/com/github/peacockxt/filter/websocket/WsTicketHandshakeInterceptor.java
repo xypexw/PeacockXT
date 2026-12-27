@@ -1,11 +1,10 @@
 package com.github.peacockxt.filter.websocket;
 
-import com.github.peacockxt.infrastructure.constants.RedisKey;
+import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
@@ -46,7 +45,7 @@ public class WsTicketHandshakeInterceptor implements HandshakeInterceptor {
     /** Session attribute key storing the next allowed timestamp (GCRA state) for lock-free rate limiting. */
     public static final String ATTR_RATE_LIMIT = "WS_RATE_LIMIT";
 
-    private final StringRedisTemplate redisTemplate;
+    private final TicketRedisDao ticketRedisDao;
     private final WebSocketSecurityService securityService;
 
     /**
@@ -91,8 +90,7 @@ public class WsTicketHandshakeInterceptor implements HandshakeInterceptor {
         }
 
         // 2. Fetch userId and delete ticket atomically (GETDEL)
-        String userIdRaw = redisTemplate.opsForValue().getAndDelete(RedisKey.WS_TICKET.build(ticket));
-        Long userId = parseLong(userIdRaw);
+        Long userId = ticketRedisDao.consumeWsTicket(ticket);
         if (userId == null) {
             return reject(response, HttpStatus.UNAUTHORIZED, "Invalid or expired ticket");
         }

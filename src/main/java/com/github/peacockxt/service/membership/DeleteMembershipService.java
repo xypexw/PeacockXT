@@ -38,7 +38,7 @@ public class DeleteMembershipService {
         accessGuard.requireAuthenticatedUserId(requesterId);
         accessGuard.requireActiveTeam(teamId);
 
-        Membership target = membershipRepository.getMembershipByMembershipId(targetMembershipId);
+        Membership target = membershipRepository.findById(targetMembershipId).orElse(null);
         if (target == null || !teamId.equals(target.getTeamId())) {
             throw AppException.notFound("Membership not found in this team");
         }

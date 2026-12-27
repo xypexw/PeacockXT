@@ -1,12 +1,12 @@
 package com.github.peacockxt.service.storage;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.exception.AppException;
+import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
 import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.infrastructure.cache.models.CacheDirectMessage;
 import com.github.peacockxt.infrastructure.cache.models.CacheMessage;
-import com.github.peacockxt.infrastructure.constants.RedisKey;
+import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
 import com.github.peacockxt.infrastructure.storage.PrivateStorageUploader;
 import com.github.peacockxt.models.constant.EntityStatus;
 import com.github.peacockxt.security.guard.AccessGuard;
@@ -14,7 +14,6 @@ import com.github.peacockxt.service.provider.CommentProvider;
 import com.github.peacockxt.service.provider.DirectMessageProvider;
 import com.github.peacockxt.service.provider.MessageProvider;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -32,8 +31,7 @@ public class PrivateStorageService {
     private static final int MAX_FILENAME_LENGTH = 80;
 
     private final PrivateStorageUploader storageUploader;
-    private final StringRedisTemplate stringRedisTemplate;
-    private final ObjectMapper objectMapper;
+    private final TicketRedisDao ticketRedisDao;
     private final AccessGuard accessGuard;
     private final MessageProvider messageProvider;
     private final DirectMessageProvider directMessageProvider;
@@ -109,22 +107,23 @@ public class PrivateStorageService {
                 objectKey, normalizedType, ticketId, contentType
         );
 
-        Map<String, Object> ticket = new LinkedHashMap<>();
-        ticket.put("ticketId", ticketId);
-        ticket.put("bucket", storageUploader.getBucketName());
-        ticket.put("objectKey", objectKey);
-        ticket.put("type", normalizedType);
-        ticket.put("userId", userId);
-        ticket.put("membershipId", membershipId);
-        ticket.put("channelId", channelId);
-        ticket.put("sessionId", sessionId);
-        ticket.put("postId", postId);
-        ticket.put("replyToId", replyToId);
-        ticket.put("fileName", safeFileName);
-        ticket.put("caption", caption);
-        ticket.put("contentType", policyData.fields().get("Content-Type"));
+        CacheUploadTicket ticket = CacheUploadTicket.builder()
+                .ticketId(ticketId)
+                .bucket(storageUploader.getBucketName())
+                .objectKey(objectKey)
+                .type(normalizedType)
+                .userId(userId)
+                .membershipId(membershipId)
+                .channelId(channelId)
+                .sessionId(sessionId)
+                .postId(postId)
+                .replyToId(replyToId)
+                .fileName(safeFileName)
+                .caption(caption)
+                .contentType(policyData.fields().get("Content-Type"))
+                .build();
 
-        saveUploadTicket(ticketId, ticket);
+        ticketRedisDao.saveUploadTicket(ticket, TICKET_TTL);
         return policyData;
     }
 
@@ -205,14 +204,5 @@ public class PrivateStorageService {
             cleaned = cleaned.substring(cleaned.length() - MAX_FILENAME_LENGTH);
         }
         return cleaned;
-    }
-
-    private void saveUploadTicket(String ticketId, Map<String, Object> ticket) {
-        try {
-            String json = objectMapper.writeValueAsString(ticket);
-            stringRedisTemplate.opsForValue().set(RedisKey.UPLOAD_TICKET.build(ticketId), json, TICKET_TTL);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to persist private upload ticket: " + e.getMessage(), e);
-        }
     }
 }

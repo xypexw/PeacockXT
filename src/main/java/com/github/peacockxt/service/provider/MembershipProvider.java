@@ -20,7 +20,7 @@ public class MembershipProvider {
         if (membershipId == null) {
             return Optional.empty();
         }
-        Membership membership = membershipRepository.getMembershipByMembershipId(membershipId);
+        Membership membership = membershipRepository.findById(membershipId).orElse(null);
         if (membership == null) {
             return Optional.empty();
         }

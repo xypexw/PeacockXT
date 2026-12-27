@@ -1,10 +1,10 @@
 package com.github.peacockxt.controller;
 
+import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.security.guard.AccessGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -19,7 +19,7 @@ import java.util.UUID;
 @Slf4j
 public class WsTicketController {
 
-    private final StringRedisTemplate redisTemplate;
+    private final TicketRedisDao ticketRedisDao;
     private final AccessGuard accessGuard;
 
     public record WsTicketResponse(String ticket, long expiresInSeconds) {}
@@ -31,15 +31,9 @@ public class WsTicketController {
         accessGuard.requireActiveCaller(userId);
 
         String ticket = UUID.randomUUID().toString();
-        String redisKey = RedisKey.WS_TICKET.build(ticket);
+        ticketRedisDao.saveWsTicket(ticket, userId);
 
-        redisTemplate.opsForValue().set(
-                redisKey,
-                String.valueOf(userId),
-                RedisKey.WS_TICKET.getTtl()
-        );
-
-        log.debug("Issued WS ticket for userId={}, key={}", userId, redisKey);
+        log.debug("Issued WS ticket for userId={}", userId);
 
         return ResponseEntity.ok(
                 new WsTicketResponse(ticket, RedisKey.WS_TICKET.getTtl().toSeconds())

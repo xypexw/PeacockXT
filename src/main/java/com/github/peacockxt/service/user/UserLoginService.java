@@ -39,7 +39,7 @@ public class UserLoginService {
             throw AppException.unauthorized("Invalid username or password");
         }
 
-        User user = userRepository.getUserByUserName(request.username());
+        User user = userRepository.findByUserName(request.username()).orElse(null);
 
         if (user == null || user.getPassword() == null
                 || OAUTH2_NO_LOCAL_PASSWORD.equals(user.getPassword())
@@ -83,10 +83,8 @@ public class UserLoginService {
         }
 
         long userId = Long.parseLong(userIdStr);
-        User user = userRepository.getUserByUserId(userId);
-        if (user == null) {
-            throw AppException.forbidden("User does not exist");
-        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> AppException.forbidden("User does not exist"));
 
         if (isAccountBlocked(user.getStatus())) {
             throw AppException.forbidden("Account is locked or disabled");

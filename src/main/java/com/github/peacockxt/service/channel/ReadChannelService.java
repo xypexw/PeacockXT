@@ -45,7 +45,7 @@ public class ReadChannelService {
 
         if (cursorId == null) {
             Pageable pageable = PageRequest.of(0, CACHE_LIMIT);
-            List<Long> idList = channelRepository.getIndexByChannelIdAndCursorId(teamId, Long.MAX_VALUE, pageable);
+            List<Long> idList = channelRepository.findActiveChannelIdsByTeamIdBeforeCursor(teamId, Long.MAX_VALUE, pageable);
             if (idList == null || idList.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -53,7 +53,7 @@ public class ReadChannelService {
             return idList.subList(0, Math.min(idList.size(), PAGE_LIMIT));
         } else {
             Pageable pageable = PageRequest.of(0, PAGE_LIMIT);
-            List<Long> idList = channelRepository.getIndexByChannelIdAndCursorId(teamId, cursorId, pageable);
+            List<Long> idList = channelRepository.findActiveChannelIdsByTeamIdBeforeCursor(teamId, cursorId, pageable);
             return (idList == null) ? Collections.emptyList() : idList;
         }
     }
@@ -81,7 +81,7 @@ public class ReadChannelService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Channel> channelInDb = channelRepository.getChannelsByChannelIdIn(missingIds);
+            List<Channel> channelInDb = channelRepository.findAllById(missingIds);
             List<CacheChannel> toCache = new ArrayList<>(channelInDb.size());
             for (Channel entity : channelInDb) {
                 CacheChannel cacheChannel = ChannelProvider.toCacheChannel(entity);

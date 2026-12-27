@@ -25,7 +25,7 @@ public class ChannelProvider {
             return Optional.of(cached);
         }
 
-        Channel channel = channelRepository.getChannelByChannelId(channelId);
+        Channel channel = channelRepository.findById(channelId).orElse(null);
         if (channel == null) {
             return Optional.empty();
         }
@@ -66,7 +66,7 @@ public class ChannelProvider {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Channel> fromDb = channelRepository.getChannelsByChannelIdIn(missingIds);
+            List<Channel> fromDb = channelRepository.findAllById(missingIds);
             List<CacheChannel> toCache = new ArrayList<>(fromDb.size());
             for (Channel entity : fromDb) {
                 CacheChannel cacheChannel = toCacheChannel(entity);

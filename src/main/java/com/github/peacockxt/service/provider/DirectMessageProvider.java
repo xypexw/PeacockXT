@@ -26,7 +26,7 @@ public class DirectMessageProvider {
             return Optional.of(cached);
         }
 
-        DirectMessage entity = directMessageRepository.getDirectMessageByMessageId(messageId);
+        DirectMessage entity = directMessageRepository.findById(messageId).orElse(null);
         if (entity == null) {
             return Optional.empty();
         }

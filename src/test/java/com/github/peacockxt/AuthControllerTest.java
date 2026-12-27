@@ -317,7 +317,9 @@ class AuthControllerTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.error").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.message").value("User does not exist"));
 
-        String redisIk = "IK::" + SeedData.NON_EXISTENT_USER_ID + "::/api/auth/delete-avatar::" + ik;
+        String redisIk = RedisKey.IK_LOG.build(
+                SeedData.NON_EXISTENT_USER_ID, "DELETE", "/api/auth/delete-avatar", ik
+        );
         assertThat(stringRedisTemplate.hasKey(redisIk)).isFalse();
     }
 

@@ -25,7 +25,7 @@ public class UserProvider {
             return Optional.of(cached);
         }
 
-        User user = userRepository.getUserByUserId(userId);
+        User user = userRepository.findById(userId).orElse(null);
         if (user == null) {
             return Optional.empty();
         }

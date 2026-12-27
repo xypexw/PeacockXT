@@ -59,7 +59,7 @@ public class UpdateTeamService {
             resolvedType = parsed.getValue();
         }
 
-        Team team = teamRepository.getTeamByTeamId(teamId);
+        Team team = teamRepository.findById(teamId).orElse(null);
         if (team == null || EntityStatus.DELETED.matches(team.getStatus())) {
             throw AppException.notFound("Team not found");
         }

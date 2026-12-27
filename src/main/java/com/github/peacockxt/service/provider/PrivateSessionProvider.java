@@ -25,7 +25,7 @@ public class PrivateSessionProvider {
             return Optional.of(cached.get(0));
         }
 
-        PrivateSession entity = privateSessionRepository.getPrivateSessionById(sessionId);
+        PrivateSession entity = privateSessionRepository.findById(sessionId).orElse(null);
         if (entity == null) {
             return Optional.empty();
         }
@@ -66,7 +66,7 @@ public class PrivateSessionProvider {
         }
 
         if (!missingIds.isEmpty()) {
-            List<PrivateSession> fromDb = privateSessionRepository.getPrivateSessionListByIds(missingIds);
+            List<PrivateSession> fromDb = privateSessionRepository.findAllById(missingIds);
             List<CachePrivateSession> toCache = new ArrayList<>(fromDb.size());
             for (PrivateSession entity : fromDb) {
                 CachePrivateSession cacheSession = toCachePrivateSession(entity);

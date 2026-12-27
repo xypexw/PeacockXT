@@ -72,7 +72,7 @@ public class ReadEventService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Event> missingEvents = eventRepository.fetchEventBatchByEventId(teamId, missingIds);
+            List<Event> missingEvents = eventRepository.findByTeamIdAndEventIdInOrderByEventIdDesc(teamId, missingIds);
             List<CacheEvent> toCache = new ArrayList<>(missingEvents.size());
             for (Event entity : missingEvents) {
                 CacheEvent cacheEvent = toCacheEvent(entity);
@@ -102,14 +102,14 @@ public class ReadEventService {
 
         if (cursorId == null) {
             Pageable pageable = PageRequest.of(0, DEFAULT_LIMIT);
-            List<Long> indexes = eventRepository.getIndexByTeamIdAndCursorId(teamId, Long.MAX_VALUE, pageable);
+            List<Long> indexes = eventRepository.findActiveEventIdsByTeamIdBeforeCursor(teamId, Long.MAX_VALUE, pageable);
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
             eventRedisDao.saveEventIdsBatch(teamId, indexes);
             return indexes.subList(0, Math.min(indexes.size(), PAGE_SIZE));
         } else {
-            List<Long> indexes = eventRepository.getIndexByTeamIdAndCursorId(teamId, cursorId, PAGE_REQUEST);
+            List<Long> indexes = eventRepository.findActiveEventIdsByTeamIdBeforeCursor(teamId, cursorId, PAGE_REQUEST);
             return (indexes == null) ? Collections.emptyList() : indexes;
         }
     }

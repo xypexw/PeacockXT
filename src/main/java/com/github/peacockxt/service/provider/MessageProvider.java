@@ -26,7 +26,7 @@ public class MessageProvider {
             return Optional.of(cached);
         }
 
-        Message entity = messageRepository.getMessagesByMessageId(messageId);
+        Message entity = messageRepository.findById(messageId).orElse(null);
         if (entity == null) {
             return Optional.empty();
         }

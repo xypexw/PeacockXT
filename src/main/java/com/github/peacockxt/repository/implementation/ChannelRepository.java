@@ -10,16 +10,19 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 
 @Repository
-public interface ChannelRepository extends JpaRepository<Channel,Long> {
-    Channel getChannelByChannelId(Long channelId);
+public interface ChannelRepository extends JpaRepository<Channel, Long> {
 
-    @Query("SELECT c.channelId FROM Channel c " +
-            "WHERE c.team.teamId = :teamId AND c.channelId < :cursorId  AND c.status != 'DELETED' " +
-            "ORDER BY c.channelId DESC")
-    List<Long> getIndexByChannelIdAndCursorId(@Param("teamId") Long teamId,
-                                           @Param("cursorId") Long cursorId,
-                                           Pageable pageable);
-
-    @Query("select c from Channel c where c.channelId IN :channelIds")
-    List<Channel> getChannelsByChannelIdIn(@Param("channelIds")List<Long> channelIds);
+    @Query("""
+            SELECT c.channelId
+            FROM Channel c
+            WHERE c.teamId = :teamId
+              AND c.channelId < :cursorId
+              AND c.status <> 'DELETED'
+            ORDER BY c.channelId DESC
+            """)
+    List<Long> findActiveChannelIdsByTeamIdBeforeCursor(
+            @Param("teamId") Long teamId,
+            @Param("cursorId") Long cursorId,
+            Pageable pageable
+    );
 }

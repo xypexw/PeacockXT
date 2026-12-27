@@ -34,7 +34,7 @@ public class DeleteDirectMessageService {
     public void deletedDirectMessage(Long directMessageId, Long privateSessionId, Long currentUserId) {
         accessGuard.requireSessionParticipant(currentUserId, privateSessionId);
 
-        DirectMessage message = directMessageRepository.getDirectMessageByMessageId(directMessageId);
+        DirectMessage message = directMessageRepository.findById(directMessageId).orElse(null);
         if (message == null || !privateSessionId.equals(message.getSessionId())) {
             throw AppException.notFound("Message not found in this session");
         }

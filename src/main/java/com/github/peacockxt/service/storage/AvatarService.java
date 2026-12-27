@@ -27,10 +27,8 @@ public class AvatarService {
 
     @Transactional
     public void updateAvatarLink(String objectName, Long userId) {
-        User user = userRepository.getUserByUserId(userId);
-        if (user == null) {
-            throw AppException.notFound("User does not exist");
-        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> AppException.notFound("User does not exist"));
         String oldAvatarUrl = user.getAvatarUrl();
         user.setAvatarUrl(objectName);
         userRepository.save(user);
@@ -43,10 +41,8 @@ public class AvatarService {
 
     @Transactional
     public void deleteAvatarLink(Long userId) {
-        User user = userRepository.getUserByUserId(userId);
-        if (user == null) {
-            throw AppException.notFound("User does not exist");
-        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> AppException.notFound("User does not exist"));
         String oldAvatarUrl = user.getAvatarUrl();
         user.setAvatarUrl("");
         userRepository.save(user);

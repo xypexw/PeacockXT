@@ -26,7 +26,7 @@ public class TeamProvider {
             return Optional.of(cached);
         }
 
-        Team team = teamRepository.getTeamByTeamId(teamId);
+        Team team = teamRepository.findById(teamId).orElse(null);
         if (team == null) {
             return Optional.empty();
         }
@@ -67,7 +67,7 @@ public class TeamProvider {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Team> fromDb = teamRepository.getTeamsByTeamIds(missingIds);
+            List<Team> fromDb = teamRepository.findAllById(missingIds);
             List<CacheTeam> toCache = new ArrayList<>(fromDb.size());
             for (Team entity : fromDb) {
                 CacheTeam cacheTeam = toCacheTeam(entity);

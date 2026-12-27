@@ -49,14 +49,14 @@ public class ReadMessageService {
         }
 
         if (cursorId == null) {
-            List<Long> indexes = messageRepository.getMessageIdsByCursorId(channelId, Long.MAX_VALUE, LIMIT_INDEX_PROVIDER);
+            List<Long> indexes = messageRepository.findMessageIdsByChannelIdBeforeCursor(channelId, Long.MAX_VALUE, LIMIT_INDEX_PROVIDER);
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
             messageRedisDao.saveMessageIdsBatch(channelId, indexes);
             return indexes.subList(0, Math.min(LIMIT_PAGE_SIZE, indexes.size()));
         } else {
-            List<Long> indexes = messageRepository.getMessageIdsByCursorId(channelId, cursorId, LIMIT_PAGE_PROVIDER);
+            List<Long> indexes = messageRepository.findMessageIdsByChannelIdBeforeCursor(channelId, cursorId, LIMIT_PAGE_PROVIDER);
             return (indexes == null) ? Collections.emptyList() : indexes;
         }
     }
@@ -84,7 +84,7 @@ public class ReadMessageService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Message> fromDb = messageRepository.getMessagesByListOfMessageId(channelId, missingIds);
+            List<Message> fromDb = messageRepository.findByChannelIdAndMessageIdInOrderByMessageIdDesc(channelId, missingIds);
             List<CacheMessage> toCache = new ArrayList<>(fromDb.size());
             for (Message entity : fromDb) {
                 CacheMessage cacheMessage = MessageProvider.toCacheMessage(entity);

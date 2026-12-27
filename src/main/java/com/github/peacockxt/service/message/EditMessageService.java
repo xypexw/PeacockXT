@@ -35,7 +35,7 @@ public class EditMessageService {
     public void editMessage(Long messageId, String content, Long channelId, Long userId) {
         accessGuard.requireChannelAccess(userId, channelId, null, true);
 
-        Message message = messageRepository.getMessagesByMessageId(messageId);
+        Message message = messageRepository.findById(messageId).orElse(null);
         if (message == null || !Objects.equals(channelId, message.getChannelId())) {
             throw AppException.notFound("Message not found in this channel");
         }

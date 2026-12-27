@@ -37,7 +37,7 @@ public class DeleteMessageService {
     public void deleteMessage(Long channelId, Long messageId, Long userId) {
         accessGuard.requireChannelAccess(userId, channelId, null, false);
 
-        Message message = messageRepository.getMessagesByMessageId(messageId);
+        Message message = messageRepository.findById(messageId).orElse(null);
         if (message == null || !Objects.equals(channelId, message.getChannelId())) {
             throw AppException.notFound("Message not found in this channel");
         }

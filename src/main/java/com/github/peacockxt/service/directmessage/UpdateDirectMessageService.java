@@ -33,7 +33,7 @@ public class UpdateDirectMessageService {
                                      Long currentUserId, String content) {
         accessGuard.requireSessionParticipant(currentUserId, privateSessionId);
 
-        DirectMessage message = directMessageRepository.getDirectMessageByMessageId(directMessageId);
+        DirectMessage message = directMessageRepository.findById(directMessageId).orElse(null);
         if (message == null || !privateSessionId.equals(message.getSessionId())) {
             throw AppException.notFound("Message not found in this session");
         }

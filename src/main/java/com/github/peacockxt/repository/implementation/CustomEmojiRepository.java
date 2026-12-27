@@ -12,18 +12,29 @@ import java.util.Optional;
 @Repository
 public interface CustomEmojiRepository extends JpaRepository<CustomEmoji, Long> {
 
-    @Query("SELECT e FROM CustomEmoji e WHERE e.team.teamId = :teamId " +
-            "AND e.emojiName = :EmojiName AND e.status != 'DELETED'")
-    CustomEmoji getCustomEmojiByTeamIdAndEmojiName(@Param("teamId") Long teamId,
-                                                   @Param("EmojiName") String emojiName);
+    @Query("""
+            SELECT e
+            FROM CustomEmoji e
+            WHERE e.teamId = :teamId
+              AND e.emojiName = :emojiName
+              AND e.status <> 'DELETED'
+            """)
+    Optional<CustomEmoji> findActiveByTeamIdAndEmojiName(
+            @Param("teamId") Long teamId,
+            @Param("emojiName") String emojiName
+    );
 
-    @Query("SELECT e FROM CustomEmoji e " +
-            "WHERE e.team.teamId = :teamId AND e.status = :status")
-    List<CustomEmoji> getCustomEmojisByTeamId(@Param("teamId") Long teamId,
-                                              @Param("status") String status);
+    List<CustomEmoji> findByTeamIdAndStatus(Long teamId, String status);
 
-    @Query("SELECT e FROM CustomEmoji e WHERE e.team.teamId = :teamId " +
-            "AND e.emojiName = :emojiName AND e.status = 'DELETED'")
-    Optional<CustomEmoji> findDeletedEmoji(@Param("teamId") Long teamId,
-                                           @Param("emojiName") String emojiName);
+    @Query("""
+            SELECT e
+            FROM CustomEmoji e
+            WHERE e.teamId = :teamId
+              AND e.emojiName = :emojiName
+              AND e.status = 'DELETED'
+            """)
+    Optional<CustomEmoji> findDeletedByTeamIdAndEmojiName(
+            @Param("teamId") Long teamId,
+            @Param("emojiName") String emojiName
+    );
 }

@@ -86,18 +86,16 @@ public class Oauth2UserLoginService {
         Optional<UserOAuthIdentity> existingIdentity =
                 oauthIdentityRepository.findByProviderAndProviderUserId(provider, providerUserId);
         if (existingIdentity.isPresent()) {
-            User user = userRepository.getUserByUserId(existingIdentity.get().getUserId());
-            if (user == null) {
-                throw AppException.unauthorized("User does not exist");
-            }
-            return user;
+            return userRepository.findById(existingIdentity.get().getUserId())
+                    .orElseThrow(() -> AppException.unauthorized("User does not exist"));
         }
 
         LocalDateTime now = LocalDateTime.now();
 
         // Branch 2: Safe auto-link to existing account with verified email
-        User existingByEmail = userRepository.getUserByEmail(userInfo.email());
-        if (existingByEmail != null) {
+        Optional<User> existingByEmailOpt = userRepository.findByEmail(userInfo.email());
+        if (existingByEmailOpt.isPresent()) {
+            User existingByEmail = existingByEmailOpt.get();
             if (UserStatus.isBlocked(existingByEmail.getStatus())) {
                 throw AppException.forbidden("Account is locked or disabled");
             }
@@ -136,8 +134,9 @@ public class Oauth2UserLoginService {
     private User lookupExistingUser(OAuth2UserInfo userInfo) {
         return oauthIdentityRepository
                 .findByProviderAndProviderUserId(userInfo.provider().getValue(), userInfo.providerUserId())
-                .map(identity -> userRepository.getUserByUserId(identity.getUserId()))
-                .orElseGet(() -> userRepository.getUserByEmail(userInfo.email()));
+                .flatMap(identity -> userRepository.findById(identity.getUserId()))
+                .or(() -> userRepository.findByEmail(userInfo.email()))
+                .orElse(null);
     }
 
     private void saveIdentity(Long userId, String provider, String providerUserId, String email, LocalDateTime now) {

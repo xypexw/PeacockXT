@@ -46,12 +46,12 @@ public enum RedisKey {
     POST_COMMENT_INDEX("peacockxt:post:%s:comment_index", DataType.ZSET, Duration.ofDays(3)),
     COMMENT_DATA("peacockxt:comment:%s", DataType.VALUE, Duration.ofDays(7)),
 
-    // STORAGE UPLOAD TICKET
+    // TICKET & IDEMPOTENCY
     UPLOAD_TICKET("peacockxt:upload:ticket:%s", DataType.VALUE, Duration.ofMinutes(35)),
-
-    // TICKET
+    UPLOAD_TICKET_COMMITTED("peacockxt:upload:ticket:%s:committed", DataType.VALUE, Duration.ofHours(24)),
     WS_TICKET("peacockxt:ws_ticket:%s", DataType.VALUE, Duration.ofSeconds(30)),
-    TEAM_INVITE_TICKET("peacockxt:invite:ticket:%s", DataType.VALUE, Duration.ofHours(24));
+    TEAM_INVITE_TICKET("peacockxt:invite:ticket:%s", DataType.VALUE, Duration.ofHours(24)),
+    IK_LOG("peacockxt:ik:%s:%s:%s:%s", DataType.VALUE, Duration.ofHours(24));
 
     // Declare Data Type for Redis
     public enum DataType {

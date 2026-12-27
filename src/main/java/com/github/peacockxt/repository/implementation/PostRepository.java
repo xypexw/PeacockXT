@@ -10,12 +10,19 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 
 @Repository
-public interface PostRepository extends JpaRepository<Post,Long> {
-    @Query("select p from Post p where p.postId IN :postIds")
-    List<Post> getPostsByPostIdIn(@Param("postIds")List<Long> postIds);
-    @Query("Select p.postId from Post p where p.postId < :postId and p.team.teamId = :teamId and p.status != 'DELETED' " +
-            " ORDER BY p.postId DESC ")
-    List<Long> findPostIdByTeamIdAndPostIdLessThanOrderByPostIdDesc(@Param("teamId") Long teamId,
-                                                    @Param("postId") Long postId ,
-                                                    Pageable pageable);
+public interface PostRepository extends JpaRepository<Post, Long> {
+
+    @Query("""
+            SELECT p.postId
+            FROM Post p
+            WHERE p.teamId = :teamId
+              AND p.postId < :cursorId
+              AND p.status <> 'DELETED'
+            ORDER BY p.postId DESC
+            """)
+    List<Long> findActivePostIdsByTeamIdBeforeCursor(
+            @Param("teamId") Long teamId,
+            @Param("cursorId") Long cursorId,
+            Pageable pageable
+    );
 }

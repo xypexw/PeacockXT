@@ -46,7 +46,7 @@ public class EmojiService {
     public void createEmoji(Long teamId, Long userId, String name, String objectKey) {
         accessGuard.requireTeamWriter(userId, teamId);
 
-        customEmojiRepository.findDeletedEmoji(teamId, name).ifPresent(deleted -> {
+        customEmojiRepository.findDeletedByTeamIdAndEmojiName(teamId, name).ifPresent(deleted -> {
             customEmojiRepository.delete(deleted);
             customEmojiRepository.flush();
         });
@@ -80,10 +80,8 @@ public class EmojiService {
     public void deleteEmoji(Long teamId, Long userId, String emojiName) {
         accessGuard.requireTeamWriter(userId, teamId);
 
-        CustomEmoji customEmoji = customEmojiRepository.getCustomEmojiByTeamIdAndEmojiName(teamId, emojiName);
-        if (customEmoji == null) {
-            throw AppException.notFound("Emoji not found");
-        }
+        CustomEmoji customEmoji = customEmojiRepository.findActiveByTeamIdAndEmojiName(teamId, emojiName)
+                .orElseThrow(() -> AppException.notFound("Emoji not found"));
 
         String oldImageUrl = customEmoji.getImageUrl();
         customEmoji.setStatus(EntityStatus.DELETED.getValue());
@@ -117,7 +115,7 @@ public class EmojiService {
             return emojiResponsesBuilder(emojis);
         }
 
-        List<CustomEmoji> customEmojiList = customEmojiRepository.getCustomEmojisByTeamId(teamId, EntityStatus.DEFAULT.getValue());
+        List<CustomEmoji> customEmojiList = customEmojiRepository.findByTeamIdAndStatus(teamId, EntityStatus.DEFAULT.getValue());
         List<CacheCustomEmoji> cacheEmojis = new ArrayList<>(customEmojiList.size());
         for (CustomEmoji entity : customEmojiList) {
             cacheEmojis.add(toCacheEmoji(entity));

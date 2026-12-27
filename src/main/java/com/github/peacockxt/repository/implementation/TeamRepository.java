@@ -10,20 +10,17 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 
 @Repository
-public interface TeamRepository extends JpaRepository<Team,Long> {
-    Team getTeamByTeamId(Long teamId);
-
-    @Query("select t from Team t where t.teamId in :teamIds")
-    List<Team> getTeamsByTeamIds(@Param("teamIds") List<Long> teamIds);
+public interface TeamRepository extends JpaRepository<Team, Long> {
 
     @Query("""
-            select t from Team t
-            where t.name = :name
-              and t.type = :publicType
-              and (t.status is null or t.status <> :deletedStatus)
-            order by t.teamId desc
+            SELECT t
+            FROM Team t
+            WHERE t.name = :name
+              AND t.type = :publicType
+              AND (t.status IS NULL OR t.status <> :deletedStatus)
+            ORDER BY t.teamId DESC
             """)
-    List<Team> searchPublicTeamsByExactName(
+    List<Team> findPublicTeamsByExactName(
             @Param("name") String name,
             @Param("publicType") String publicType,
             @Param("deletedStatus") String deletedStatus,

@@ -89,7 +89,7 @@ public class ReadTeamService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Team> teamsFromDatabase = teamRepository.getTeamsByTeamIds(missingIds);
+            List<Team> teamsFromDatabase = teamRepository.findAllById(missingIds);
             List<CacheTeam> toCache = new ArrayList<>(teamsFromDatabase.size());
             for (Team entity : teamsFromDatabase) {
                 if (EntityStatus.DELETED.matches(entity.getStatus())) {
@@ -152,7 +152,7 @@ public class ReadTeamService {
             return responses(validPublicTeams);
         }
 
-        List<Team> matched = teamRepository.searchPublicTeamsByExactName(
+        List<Team> matched = teamRepository.findPublicTeamsByExactName(
                 trimmed,
                 TeamType.PUBLIC.getValue(),
                 EntityStatus.DELETED.getValue(),

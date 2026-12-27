@@ -2,8 +2,8 @@ package com.github.peacockxt.service.storage;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.peacockxt.infrastructure.constants.RedisKey;
-import java.time.Duration;
+import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
 import com.github.peacockxt.service.comment.CreateCommentService;
 import com.github.peacockxt.service.directmessage.CreateDirectMessageService;
 import com.github.peacockxt.service.message.CreateMessageService;
@@ -12,7 +12,6 @@ import io.minio.RemoveObjectArgs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.net.URLDecoder;
@@ -31,10 +30,9 @@ public class MinioWebhookService {
     private static final String TYPE_MESSAGE_FILE = "MESSAGE_FILE";
     private static final String TYPE_DM_FILE = "DM_FILE";
     private static final String TYPE_COMMENT_FILE = "COMMENT_FILE";
-    private static final Duration COMMITTED_TICKET_TTL = Duration.ofHours(24);
 
     private final MinioClient minioClient;
-    private final StringRedisTemplate stringRedisTemplate;
+    private final TicketRedisDao ticketRedisDao;
     private final ObjectMapper objectMapper;
     private final AvatarService avatarService;
     private final EmojiService emojiService;
@@ -102,15 +100,13 @@ public class MinioWebhookService {
             deleteObject(actualBucket, objectKey);
             return;
         }
-        String ticketKey = RedisKey.UPLOAD_TICKET.build(ticketId);
-        String committedKey = ticketKey + ":committed";
         String actualObjectRef = actualBucket + "/" + objectKey;
 
-        String ticketJson = stringRedisTemplate.opsForValue().getAndDelete(RedisKey.UPLOAD_TICKET.build(ticketId));
-        if (ticketJson == null || ticketJson.isBlank()) {
+        CacheUploadTicket ticket = ticketRedisDao.consumeUploadTicket(ticketId);
+        if (ticket == null) {
             // Idempotent retry guard: if the ticket was already consumed on delivery #1 and this exact
             // object was committed, ignore the duplicate webhook and never delete the valid MinIO object.
-            String committedObjectRef = stringRedisTemplate.opsForValue().get(committedKey);
+            String committedObjectRef = ticketRedisDao.getCommittedUploadObject(ticketId);
             if (actualObjectRef.equals(committedObjectRef)) {
                 log.info("Ignoring duplicate MinIO webhook delivery for already-committed object [{}], ticketId=[{}]",
                         actualObjectRef, ticketId);
@@ -122,18 +118,9 @@ public class MinioWebhookService {
             return;
         }
 
-        JsonNode ticket;
-        try {
-            ticket = objectMapper.readTree(ticketJson);
-        } catch (Exception e) {
-            log.error("Corrupted upload ticket JSON for [{}]: {}", ticketId, e.getMessage());
-            deleteObject(actualBucket, objectKey);
-            return;
-        }
-
-        String expectedBucket = ticket.path("bucket").asText("");
-        String expectedKey = ticket.path("objectKey").asText("");
-        String expectedType = ticket.path("type").asText("");
+        String expectedBucket = ticket.bucket() != null ? ticket.bucket() : "";
+        String expectedKey = ticket.objectKey() != null ? ticket.objectKey() : "";
+        String expectedType = ticket.type() != null ? ticket.type() : "";
 
         if (!actualBucket.equals(expectedBucket)
                 || !objectKey.equals(expectedKey)
@@ -145,59 +132,53 @@ public class MinioWebhookService {
         }
 
         // Record committed marker before DB persistence to guard against both early and post-commit retries
-        stringRedisTemplate.opsForValue().set(committedKey, actualObjectRef, COMMITTED_TICKET_TTL);
+        ticketRedisDao.markUploadCommitted(ticketId, actualObjectRef);
 
         try {
             dispatchByType(expectedType, objectKey, fileSize, ticket);
         } catch (Exception e) {
             // Roll back committed marker on persistence failure before compensating object deletion
-            stringRedisTemplate.delete(committedKey);
+            ticketRedisDao.unmarkUploadCommitted(ticketId);
             log.error("Domain persistence failed after MinIO upload [type={}, bucket={}, key={}]. Compensating by removing object.",
                     expectedType, actualBucket, objectKey, e);
             deleteObject(actualBucket, objectKey);
         }
     }
 
-    private void dispatchByType(String type, String objectKey, long fileSize, JsonNode ticket) throws Exception {
-        long userId = ticket.path("userId").asLong();
+    private void dispatchByType(String type, String objectKey, long fileSize, CacheUploadTicket ticket) throws Exception {
+        long userId = ticket.userId();
         switch (type) {
             case TYPE_USER_AVATAR -> avatarService.updateAvatarLink(objectKey, userId);
 
-            case TYPE_SERVER_EMOJI -> {
-                long teamId = ticket.path("teamId").asLong();
-                String emojiName = ticket.path("emojiName").asText();
-                emojiService.createEmoji(teamId, userId, emojiName, objectKey);
-            }
+            case TYPE_SERVER_EMOJI -> emojiService.createEmoji(
+                    ticket.teamId(), userId, ticket.emojiName(), objectKey
+            );
 
             case TYPE_MESSAGE_FILE -> {
-                long channelId = ticket.path("channelId").asLong();
-                Long replyToId = readNullableLong(ticket, "replyToId");
                 String contentJson = buildFileContentJson(objectKey, fileSize, ticket);
-                createMessageService.createMessage(userId, contentJson, replyToId, channelId);
+                createMessageService.createMessage(userId, contentJson, ticket.replyToId(), ticket.channelId());
             }
 
             case TYPE_DM_FILE -> {
-                long sessionId = ticket.path("sessionId").asLong();
-                Long replyToId = readNullableLong(ticket, "replyToId");
                 String contentJson = buildFileContentJson(objectKey, fileSize, ticket);
-                createDirectMessageService.createDirectMessage(userId, contentJson, replyToId, sessionId);
+                createDirectMessageService.createDirectMessage(userId, contentJson, ticket.replyToId(), ticket.sessionId());
             }
 
             case TYPE_COMMENT_FILE -> {
-                long postId = ticket.path("postId").asLong();
-                Long replyToId = readNullableLong(ticket, "replyToId");
                 String contentJson = buildFileContentJson(objectKey, fileSize, ticket);
-                createCommentService.createComment(userId, postId, contentJson, replyToId);
+                createCommentService.createComment(userId, ticket.postId(), contentJson, ticket.replyToId());
             }
 
             default -> throw new IllegalStateException("Unsupported ticket type: " + type);
         }
     }
 
-    private String buildFileContentJson(String objectKey, long fileSize, JsonNode ticket) throws Exception {
-        String fileName = ticket.path("fileName").asText("");
-        String caption = ticket.path("caption").asText("");
-        String mimeType = ticket.path("contentType").asText("application/octet-stream");
+    private String buildFileContentJson(String objectKey, long fileSize, CacheUploadTicket ticket) throws Exception {
+        String fileName = ticket.fileName() != null ? ticket.fileName() : "";
+        String caption = ticket.caption() != null ? ticket.caption() : "";
+        String mimeType = (ticket.contentType() != null && !ticket.contentType().isBlank())
+                ? ticket.contentType()
+                : "application/octet-stream";
 
         String resolvedType = resolveAttachmentType(mimeType);
         String contentPayload = !caption.isBlank() ? caption : fileName;
@@ -227,14 +208,6 @@ public class MinioWebhookService {
             return "audio";
         }
         return "file";
-    }
-
-    private Long readNullableLong(JsonNode node, String fieldName) {
-        JsonNode value = node.path(fieldName);
-        if (value.isMissingNode() || value.isNull()) {
-            return null;
-        }
-        return value.asLong();
     }
 
     private String extractMetadataIgnoreCase(JsonNode userMetadata, String primaryKey, String fallbackKey) {

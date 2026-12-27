@@ -47,7 +47,7 @@ public class ReadMembershipService {
      */
     public List<MembershipResponse> getPendingTeamMemberships(Long requesterId, Long teamId) {
         accessGuard.requireTeamAdmin(requesterId, teamId);
-        List<Membership> pending = membershipRepository.findByTeamIdAndStatus(teamId, MembershipStatus.PENDING.getValue());
+        List<Membership> pending = membershipRepository.findByTeamIdAndStatusOrderByJoinedAtAsc(teamId, MembershipStatus.PENDING.getValue());
         return pending.stream()
                 .map(MembershipProvider::toCacheMembership)
                 .map(this::toResponse)

@@ -35,52 +35,13 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
 
     // --- Lookups ---
 
-    Membership getMembershipByMembershipId(Long membershipId);
+    Optional<Membership> findByUserIdAndTeamId(Long userId, Long teamId);
 
-    @Query("""
-            SELECT m
-            FROM Membership m
-            WHERE m.userId = :userId
-              AND m.teamId = :teamId
-            """)
-    Optional<Membership> findByUserIdAndTeamId(
-            @Param("userId") Long userId,
-            @Param("teamId") Long teamId
-    );
+    List<Membership> findByUserIdAndTeamIdIn(Long userId, Collection<Long> teamIds);
 
-    @Query("""
-            SELECT m
-            FROM Membership m
-            WHERE m.userId = :userId
-              AND m.teamId IN :teamIds
-            """)
-    List<Membership> findByUserIdAndTeamIdIn(
-            @Param("userId") Long userId,
-            @Param("teamIds") Collection<Long> teamIds
-    );
+    List<Membership> findByTeamIdAndUserIdIn(Long teamId, Collection<Long> userIds);
 
-    @Query("""
-            SELECT m
-            FROM Membership m
-            WHERE m.teamId = :teamId
-              AND m.userId IN :userIds
-            """)
-    List<Membership> findByTeamIdAndUserIdIn(
-            @Param("teamId") Long teamId,
-            @Param("userIds") Collection<Long> userIds
-    );
-
-    @Query("""
-            SELECT m
-            FROM Membership m
-            WHERE m.teamId = :teamId
-              AND m.status = :status
-            ORDER BY m.joinedAt ASC
-            """)
-    List<Membership> findByTeamIdAndStatus(
-            @Param("teamId") Long teamId,
-            @Param("status") String status
-    );
+    List<Membership> findByTeamIdAndStatusOrderByJoinedAtAsc(Long teamId, String status);
 
     @Query("""
             SELECT m
@@ -92,18 +53,7 @@ public interface MembershipRepository extends JpaRepository<Membership, Long> {
 
     // --- Aggregations ---
 
-    @Query("""
-            SELECT COUNT(m)
-            FROM Membership m
-            WHERE m.teamId = :teamId
-              AND m.role = :role
-              AND m.status = :status
-            """)
-    long countByTeamIdAndRoleAndStatus(
-            @Param("teamId") Long teamId,
-            @Param("role") String role,
-            @Param("status") String status
-    );
+    long countByTeamIdAndRoleAndStatus(Long teamId, String role, String status);
 
     // --- Updates ---
 

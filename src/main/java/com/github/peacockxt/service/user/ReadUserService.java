@@ -79,7 +79,7 @@ public class ReadUserService {
             return getUserById(requesterId, cachedUserId);
         }
 
-        User entity = userRepository.getUserByUserName(normalized);
+        User entity = userRepository.findByUserName(normalized).orElse(null);
         if (entity == null || isDeleted(entity.getStatus())) {
             throw AppException.notFound("User does not exist");
         }
@@ -110,7 +110,7 @@ public class ReadUserService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<User> dbUsers = userRepository.findByUserIdIn(missingIds);
+            List<User> dbUsers = userRepository.findAllById(missingIds);
             List<CacheUser> toCache = new ArrayList<>(dbUsers.size());
             for (User entity : dbUsers) {
                 if (entity == null || isDeleted(entity.getStatus())) {

@@ -25,7 +25,7 @@ public class CommentProvider {
             return Optional.of(cached);
         }
 
-        Comment comment = commentRepository.getCommentByCommentId(commentId);
+        Comment comment = commentRepository.findById(commentId).orElse(null);
         if (comment == null) {
             return Optional.empty();
         }

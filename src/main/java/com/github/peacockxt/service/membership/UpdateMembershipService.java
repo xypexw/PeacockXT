@@ -40,7 +40,7 @@ public class UpdateMembershipService {
             throw AppException.badRequest("Role must be one of ADMIN, LEADER, MEMBER, READER");
         }
 
-        Membership target = membershipRepository.getMembershipByMembershipId(targetMembershipId);
+        Membership target = membershipRepository.findById(targetMembershipId).orElse(null);
         if (target == null || !teamId.equals(target.getTeamId())) {
             throw AppException.notFound("Membership not found in this team");
         }
@@ -66,7 +66,7 @@ public class UpdateMembershipService {
     public MembershipResponse approveMembership(Long teamId, Long targetMembershipId, Long approverId) {
         accessGuard.requireTeamAdmin(approverId, teamId);
 
-        Membership target = membershipRepository.getMembershipByMembershipId(targetMembershipId);
+        Membership target = membershipRepository.findById(targetMembershipId).orElse(null);
         if (target == null || !teamId.equals(target.getTeamId())) {
             throw AppException.notFound("Membership not found in this team");
         }

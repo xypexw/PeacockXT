@@ -43,7 +43,7 @@ public class ReadDirectMessageService {
         if (messageIds == null || messageIds.isEmpty()) {
             if (cursorId == null) {
                 Pageable pageableForCacheMiss = PageRequest.of(0, CACHE_LIMIT);
-                List<Long> indexes = directMessageRepository.getMessageIdsByCursorId(
+                List<Long> indexes = directMessageRepository.findMessageIdsBySessionIdBeforeCursor(
                         sessionId, Long.MAX_VALUE, pageableForCacheMiss
                 );
                 if (indexes == null || indexes.isEmpty()) {
@@ -52,7 +52,7 @@ public class ReadDirectMessageService {
                 directMessageRedisDao.saveMessageIndexes(sessionId, indexes);
                 return indexes.subList(0, Math.min(DEFAULT_LIMIT, indexes.size()));
             } else {
-                List<Long> indexes = directMessageRepository.getMessageIdsByCursorId(
+                List<Long> indexes = directMessageRepository.findMessageIdsBySessionIdBeforeCursor(
                         sessionId, cursorId, PAGEABLE
                 );
                 return (indexes == null) ? Collections.emptyList() : indexes;
@@ -84,7 +84,7 @@ public class ReadDirectMessageService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<DirectMessage> fromDb = directMessageRepository.getDirectMessagesByMessageIdIn(missingIds);
+            List<DirectMessage> fromDb = directMessageRepository.findAllById(missingIds);
             List<CacheDirectMessage> toCache = new ArrayList<>(fromDb.size());
             for (DirectMessage entity : fromDb) {
                 CacheDirectMessage cacheDm = DirectMessageProvider.toCacheDirectMessage(entity);

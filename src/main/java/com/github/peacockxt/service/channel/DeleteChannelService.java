@@ -36,7 +36,7 @@ public class DeleteChannelService {
     public void deleteChannel(Long channelId, Long userId, Long teamId) {
         CacheMembership membership = accessGuard.requireTeamWriter(userId, teamId);
 
-        Channel channel = channelRepository.getChannelByChannelId(channelId);
+        Channel channel = channelRepository.findById(channelId).orElse(null);
         if (channel == null || !teamId.equals(channel.getTeamId())) {
             throw AppException.notFound("Channel not found in this team");
         }

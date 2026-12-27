@@ -43,7 +43,7 @@ public class UserProfileService {
             throw AppException.badRequest("Bio must not be blank");
         }
 
-        User user = userRepository.getUserByUserId(userId);
+        User user = userRepository.findById(userId).orElse(null);
         if (user == null || UserStatus.DELETED.matchesIgnoreCase(user.getStatus())) {
             throw AppException.notFound("User does not exist");
         }

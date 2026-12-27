@@ -36,7 +36,7 @@ public class DeleteCommentService {
     public void deleteComment(Long userId, Long postId, Long commentId) {
         CacheMembership membership = accessGuard.requirePostAccess(userId, postId, null, true).membership();
 
-        Comment comment = commentRepository.getCommentByCommentId(commentId);
+        Comment comment = commentRepository.findById(commentId).orElse(null);
         if (comment == null || !postId.equals(comment.getPostId())) {
             throw AppException.notFound("Comment not found in this post");
         }

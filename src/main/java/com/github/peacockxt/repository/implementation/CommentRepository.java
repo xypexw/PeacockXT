@@ -10,16 +10,19 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 
 @Repository
-public interface CommentRepository extends JpaRepository<Comment,Long> {
-    Comment getCommentByCommentId(Long commentId);
+public interface CommentRepository extends JpaRepository<Comment, Long> {
 
-    @Query("select c.commentId from Comment c " +
-            "where c.commentId < :cursorId AND c.post.postId = :postId AND c.status != 'DELETED'" +
-            " ORDER BY c.commentId DESC ")
-    List<Long> getCommentByCommentIdsByCursorId( @Param("cursorId") Long cursorId ,
-                                                 @Param("postId") Long postId ,
-                                                 Pageable pageable);
-
-    @Query("select c from Comment c where c.commentId IN :commentIds")
-    List<Comment> getCommentByCommentIdIn( @Param("commentIds") List<Long> commentIds);
+    @Query("""
+            SELECT c.commentId
+            FROM Comment c
+            WHERE c.postId = :postId
+              AND c.commentId < :cursorId
+              AND c.status <> 'DELETED'
+            ORDER BY c.commentId DESC
+            """)
+    List<Long> findActiveCommentIdsByPostIdBeforeCursor(
+            @Param("postId") Long postId,
+            @Param("cursorId") Long cursorId,
+            Pageable pageable
+    );
 }

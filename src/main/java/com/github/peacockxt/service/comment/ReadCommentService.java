@@ -50,7 +50,7 @@ public class ReadCommentService {
 
         if (cursorId == null) {
             Pageable pageable = PageRequest.of(0, CACHE_INDEX_LIMIT);
-            List<Long> commentIds = commentRepository.getCommentByCommentIdsByCursorId(Long.MAX_VALUE, postId, pageable);
+            List<Long> commentIds = commentRepository.findActiveCommentIdsByPostIdBeforeCursor(postId, Long.MAX_VALUE, pageable);
             if (commentIds == null || commentIds.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -58,7 +58,7 @@ public class ReadCommentService {
             return commentIds.subList(0, Math.min(DEFAULT_LIMIT, commentIds.size()));
         } else {
             Pageable pageable = PageRequest.of(0, DEFAULT_LIMIT);
-            List<Long> commentIds = commentRepository.getCommentByCommentIdsByCursorId(cursorId, postId, pageable);
+            List<Long> commentIds = commentRepository.findActiveCommentIdsByPostIdBeforeCursor(postId, cursorId, pageable);
             return (commentIds == null) ? Collections.emptyList() : commentIds;
         }
     }
@@ -86,7 +86,7 @@ public class ReadCommentService {
         }
 
         if (!missingIds.isEmpty()) {
-            List<Comment> missingComments = commentRepository.getCommentByCommentIdIn(missingIds);
+            List<Comment> missingComments = commentRepository.findAllById(missingIds);
             List<CacheComment> toCache = new ArrayList<>(missingComments.size());
             for (Comment entity : missingComments) {
                 CacheComment cacheComment = CommentProvider.toCacheComment(entity);
