@@ -1104,6 +1104,27 @@ INSERT INTO `user` VALUES ('2024-03-15 10:00:00.000000',NULL,'2025-06-20 14:30:0
 ('2024-10-31 09:00:00.000000',7650000000001,'2025-08-16 10:00:00.000000',7650000000030,7650000000030,'default_avatar','Guest Auditor with read-only access for quarterly SOC2 compliance review.',NULL,'maya.lin@phoenixdigital.io','Maya','Lin','$argon2id$v=19$m=16384,t=2,p=1$mZbtSAN4mgmgtkiEsJnOJQ$9M8OHun3ob4Zzgz+5lZn8MIYRkvSvpJZPG4DTggyTYM','ACTIVE','MEMBER','maya.lin');
 /*!40000 ALTER TABLE `user` ENABLE KEYS */;
 UNLOCK TABLES;
+
+--
+-- Table structure for table `user_oauth_identity`
+--
+
+DROP TABLE IF EXISTS `user_oauth_identity`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `user_oauth_identity` (
+  `identity_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `provider` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `provider_user_id` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `provider_email` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `create_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`identity_id`),
+  UNIQUE KEY `uk_oauth_provider_subject` (`provider`,`provider_user_id`),
+  KEY `idx_oauth_user_id` (`user_id`),
+  CONSTRAINT `fk_oauth_identity_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

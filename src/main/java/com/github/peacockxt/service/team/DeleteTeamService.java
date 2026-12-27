@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -47,6 +48,8 @@ public class DeleteTeamService {
             throw AppException.notFound("Team not found");
         }
 
+        String normalizedName = team.getName() != null ? team.getName().trim().toLowerCase(Locale.ROOT) : null;
+
         team.setStatus(EntityStatus.DELETED.getValue());
         team.setUpdateBy(userId);
         team.setUpdateAt(LocalDateTime.now());
@@ -59,16 +62,19 @@ public class DeleteTeamService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    evictTeamCaches(teamId);
+                    evictTeamCaches(teamId, normalizedName);
                 }
             });
         } else {
-            evictTeamCaches(teamId);
+            evictTeamCaches(teamId, normalizedName);
         }
     }
 
-    private void evictTeamCaches(Long teamId) {
+    private void evictTeamCaches(Long teamId, String normalizedName) {
         teamChannelRedisDao.deleteTeamInfo(teamId);
+        if (normalizedName != null && !normalizedName.isBlank()) {
+            teamChannelRedisDao.deleteTeamSearchResult(normalizedName);
+        }
         teamChannelRedisDao.removeAllChannelIndexesInTeam(teamId);
         postRedisDao.deleteTeamPostIndex(teamId);
         eventRedisDao.deleteTeamEventIndex(teamId);

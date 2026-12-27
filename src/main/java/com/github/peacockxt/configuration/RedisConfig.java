@@ -86,6 +86,16 @@ public class RedisConfig {
         return buildTemplate(cf, CachePrivateSession.class);
     }
 
+    @Bean
+    public RedisTemplate<String, CacheInviteTicket> inviteTicketRedisTemplate(RedisConnectionFactory cf) {
+        return buildTemplate(cf, CacheInviteTicket.class);
+    }
+
+    @Bean
+    public RedisTemplate<String, CacheTeamSearchResult> teamSearchRedisTemplate(RedisConnectionFactory cf) {
+        return buildTemplate(cf, CacheTeamSearchResult.class);
+    }
+
     private <T> RedisTemplate<String, T> buildTemplate(RedisConnectionFactory cf, Class<T> clazz) {
         RedisTemplate<String, T> template = new RedisTemplate<>();
         template.setConnectionFactory(cf);

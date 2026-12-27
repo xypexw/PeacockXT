@@ -12,6 +12,7 @@ public enum RedisKey {
     USER_ONLINE("peacockxt:user:%s:online", DataType.VALUE, Duration.ofSeconds(10)),
     //TEAM & MEMBERSHIP
     TEAM_INFO("peacockxt:team:%s:info", DataType.VALUE, Duration.ofDays(3)),
+    TEAM_SEARCH_NAME("peacockxt:team:search:name:%s", DataType.VALUE, Duration.ofMinutes(5)),
     MBS_IN_TEAMS("peacockxt:teams:%s:mbs", DataType.SET, Duration.ofDays(7)),
     USER_MBS("peacockxt:user:%s:mbs", DataType.SET, Duration.ofDays(7)),
     USER_TEAM_MBS("peacockxt:mbs:u:%s:t:%s", DataType.VALUE, Duration.ofDays(7)),
@@ -49,7 +50,8 @@ public enum RedisKey {
     UPLOAD_TICKET("peacockxt:upload:ticket:%s", DataType.VALUE, Duration.ofMinutes(35)),
 
     // TICKET
-    WS_TICKET("peacockxt:ws_ticket:%s", DataType.VALUE, Duration.ofSeconds(30));
+    WS_TICKET("peacockxt:ws_ticket:%s", DataType.VALUE, Duration.ofSeconds(30)),
+    TEAM_INVITE_TICKET("peacockxt:invite:ticket:%s", DataType.VALUE, Duration.ofHours(24));
 
     // Declare Data Type for Redis
     public enum DataType {

@@ -1,8 +1,10 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.annotation.Idempotent;
+import com.github.peacockxt.dto.request.createrequest.CreateInviteRequest;
 import com.github.peacockxt.dto.request.createrequest.CreateMembershipRequest;
 import com.github.peacockxt.dto.request.updaterequest.UpdateMembershipRequest;
+import com.github.peacockxt.dto.response.InviteTicketResponse;
 import com.github.peacockxt.dto.response.MembershipResponse;
 import com.github.peacockxt.service.membership.CreateMembershipService;
 import com.github.peacockxt.service.membership.DeleteMembershipService;
@@ -141,5 +143,55 @@ public class MembershipController {
     ) {
         deleteMembershipService.deleteMembership(teamId, membershipId, updaterId);
         return ResponseEntity.ok().build();
+    }
+
+    // 3. INVITE LINK APIs (Redis Ticket)
+
+    // 3.1 Create a temporary invite link for a team (ADMIN / OWNER only)
+    @Idempotent
+    @PostMapping("/teams/{teamId}/invites")
+    public ResponseEntity<InviteTicketResponse> createInvite(
+            @RequestHeader("X-Idempotency-Key") String idempotencyKey,
+            @PathVariable Long teamId,
+            @RequestHeader("X-User-Id") Long adminUserId,
+            @Valid @RequestBody(required = false) CreateInviteRequest request
+    ) {
+        InviteTicketResponse response = createMembershipService.createInvite(adminUserId, teamId, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    // 3.2 Preview an invite link without consuming a use
+    @GetMapping("/invites/{code}")
+    public ResponseEntity<InviteTicketResponse> previewInvite(
+            @PathVariable String code,
+            @RequestHeader(value = "X-User-Id", required = false) Long userId
+    ) {
+        InviteTicketResponse response = createMembershipService.previewInvite(userId, code);
+        return ResponseEntity.ok(response);
+    }
+
+    // 3.3 Accept an invite link -> joins directly as ACTIVE (even for PRIVATE teams)
+    @Idempotent
+    @PostMapping("/invites/{code}/accept")
+    public ResponseEntity<MembershipResponse> acceptInvite(
+            @RequestHeader("X-Idempotency-Key") String idempotencyKey,
+            @PathVariable String code,
+            @RequestHeader("X-User-Id") Long userId
+    ) {
+        MembershipResponse response = createMembershipService.acceptInvite(userId, code);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    // 3.4 Revoke an invite link belonging to a team (ADMIN / OWNER only)
+    @Idempotent
+    @DeleteMapping("/teams/{teamId}/invites/{code}")
+    public ResponseEntity<Void> revokeInvite(
+            @RequestHeader("X-Idempotency-Key") String idempotencyKey,
+            @PathVariable Long teamId,
+            @PathVariable String code,
+            @RequestHeader("X-User-Id") Long adminUserId
+    ) {
+        createMembershipService.revokeInvite(adminUserId, teamId, code);
+        return ResponseEntity.noContent().build();
     }
 }

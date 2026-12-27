@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -52,17 +53,23 @@ public class CreateTeamService {
             resolvedType = parsed.getValue();
         }
 
-        Team team = teamBuilder(description, name, resolvedType, userId);
+        String trimmedName = name.trim();
+        Team team = teamBuilder(description, trimmedName, resolvedType, userId);
         teamRepository.save(team);
         createMembershipService.createOwnerMembership(userId, team.getTeamId());
 
         localEventDispatcher.dispatchToRabbitMQ(internalEventBuilder(team));
 
         CacheTeam cacheTeam = TeamProvider.toCacheTeam(team);
+        boolean isPublic = TeamType.PUBLIC.matchesIgnoreCase(resolvedType);
+        String normalizedName = trimmedName.toLowerCase(Locale.ROOT);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 teamChannelRedisDao.saveTeamInfo(cacheTeam);
+                if (isPublic) {
+                    teamChannelRedisDao.deleteTeamSearchResult(normalizedName);
+                }
             }
         });
     }

@@ -38,7 +38,17 @@ public class TeamController {
         return ResponseEntity.ok(responses);
     }
 
-    // 1.1 READ SINGLE TEAM (GET) - strictly rejects PENDING / DELETED / non-member with 403
+    // 1.1 SEARCH PUBLIC TEAMS BY EXACT NAME (GET)
+    @GetMapping("/search")
+    public ResponseEntity<List<TeamResponse>> searchPublicTeams(
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestParam String name
+    ) {
+        List<TeamResponse> responses = readTeamService.searchPublicTeams(userId, name);
+        return ResponseEntity.ok(responses);
+    }
+
+    // 1.2 READ SINGLE TEAM (GET) - strictly rejects PENDING / DELETED / non-member with 403
     @GetMapping("/{teamId}")
     public ResponseEntity<TeamResponse> getTeamById(
             @PathVariable Long teamId,
@@ -72,11 +82,12 @@ public class TeamController {
             @RequestHeader("X-Idempotency-Key") String idempotencyKey,
             @PathVariable Long teamId,
             @RequestHeader("X-User-Id") Long userId,
-            @RequestBody UpdateTeamRequest request
+            @Valid @RequestBody UpdateTeamRequest request
     ) {
         updateTeamService.updateTeamService(
                 teamId,
                 userId,
+                request.name(),
                 request.description(),
                 request.type()
         );

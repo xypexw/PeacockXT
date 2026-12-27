@@ -18,8 +18,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 @Service
 @Slf4j
@@ -67,6 +67,30 @@ public class ReadUserService {
         return loadAndMapUsers(requesterId, uniqueIds);
     }
 
+    public UserResponse searchByUsername(Long requesterId, String username) {
+        accessGuard.requireActiveCaller(requesterId);
+        if (username == null || username.isBlank()) {
+            throw AppException.badRequest("Username is required");
+        }
+
+        String normalized = username.trim().toLowerCase(Locale.ROOT);
+        Long cachedUserId = userSessionRedisDao.getIdByUsername(normalized);
+        if (cachedUserId != null) {
+            return getUserById(requesterId, cachedUserId);
+        }
+
+        User entity = userRepository.getUserByUserName(normalized);
+        if (entity == null || isDeleted(entity.getStatus())) {
+            throw AppException.notFound("User does not exist");
+        }
+
+        CacheUser cacheUser = UserProvider.toCacheUser(entity);
+        userSessionRedisDao.mapUsernameToId(normalized, cacheUser.getUserId());
+        userSessionRedisDao.saveUserProfile(cacheUser.getUserId(), cacheUser);
+
+        return toResponse(cacheUser, requesterId);
+    }
+
     private List<UserResponse> loadAndMapUsers(Long requesterId, List<Long> uniqueIds) {
         List<CacheUser> cachedUsers = userSessionRedisDao.getUserProfileBatch(uniqueIds);
         Map<Long, CacheUser> userMap = new HashMap<>(uniqueIds.size());
@@ -111,16 +135,15 @@ public class ReadUserService {
             return Collections.emptyList();
         }
 
-        Set<Long> onlineUserIds = userSessionRedisDao.getOnlineUserIdsBatch(activeIds);
         List<UserResponse> responses = new ArrayList<>(activeIds.size());
         for (Long id : activeIds) {
             CacheUser user = userMap.get(id);
-            responses.add(toResponse(user, requesterId, onlineUserIds.contains(id)));
+            responses.add(toResponse(user, requesterId));
         }
         return responses;
     }
 
-    private UserResponse toResponse(CacheUser user, Long requesterId, boolean online) {
+    private UserResponse toResponse(CacheUser user, Long requesterId) {
         boolean isSelf = requesterId.equals(user.getUserId());
         return UserResponse.builder()
                 .userId(user.getUserId())
@@ -133,7 +156,6 @@ public class ReadUserService {
                 .avatarUrl(user.getAvatarUrl())
                 .bio(user.getBio())
                 .createAt(user.getCreateAt())
-                .online(online)
                 .build();
     }
 

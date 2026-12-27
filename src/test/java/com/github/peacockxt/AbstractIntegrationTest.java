@@ -157,6 +157,9 @@ public abstract class AbstractIntegrationTest {
         registry.add("minio.webhook-secret", () -> TEST_WEBHOOK_SECRET);
         registry.add("minio.public.bucket-name", () -> PUBLIC_BUCKET);
         registry.add("minio.private.bucket-name", () -> PRIVATE_BUCKET);
+
+        // OAuth2
+        registry.add("oauth2.google.client-ids", () -> "test-google-web-client-id,test-google-mobile-client-id");
     }
 
     @LocalServerPort

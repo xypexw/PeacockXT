@@ -22,5 +22,4 @@ public class UserResponse {
     private String avatarUrl;
     private String bio;
     private LocalDateTime createAt;
-    private boolean online;
 }

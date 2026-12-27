@@ -1,16 +1,15 @@
 package com.github.peacockxt.controller;
 
+import com.github.peacockxt.annotation.Idempotent;
+import com.github.peacockxt.dto.request.updaterequest.UpdateUserProfileRequest;
 import com.github.peacockxt.dto.response.UserResponse;
 import com.github.peacockxt.service.user.ReadUserService;
+import com.github.peacockxt.service.user.UserProfileService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
@@ -21,8 +20,37 @@ import java.util.List;
 public class UserController {
 
     private final ReadUserService readUserService;
+    private final UserProfileService userProfileService;
 
-    // 1. READ SINGLE USER PROFILE (GET)
+    // 1. READ OWN PROFILE (GET)
+    @GetMapping("/me")
+    public ResponseEntity<UserResponse> getMyProfile(
+            @RequestHeader(value = "X-User-Id", required = false) Long userId
+    ) {
+        return ResponseEntity.ok(readUserService.getUserById(userId, userId));
+    }
+
+    // 2. UPDATE OWN PROFILE (PUT)
+    @Idempotent
+    @PutMapping("/me")
+    public ResponseEntity<UserResponse> updateMyProfile(
+            @RequestHeader("X-Idempotency-Key") String idempotencyKey,
+            @RequestHeader("X-User-Id") Long userId,
+            @Valid @RequestBody UpdateUserProfileRequest request
+    ) {
+        return ResponseEntity.ok(userProfileService.updateProfile(userId, request));
+    }
+
+    // 3. SEARCH USER BY EXACT USERNAME (GET)
+    @GetMapping("/search")
+    public ResponseEntity<UserResponse> searchUserByUsername(
+            @RequestHeader(value = "X-User-Id", required = false) Long requesterId,
+            @RequestParam String username
+    ) {
+        return ResponseEntity.ok(readUserService.searchByUsername(requesterId, username));
+    }
+
+    // 4. READ SINGLE USER PROFILE (GET)
     @GetMapping("/{userId}")
     public ResponseEntity<UserResponse> getUserById(
             @RequestHeader(value = "X-User-Id", required = false) Long requesterId,
@@ -34,7 +62,7 @@ public class UserController {
         return ResponseEntity.ok(response);
     }
 
-    // 2. READ USERS LIST VIA BULK API (GET)
+    // 5. READ USERS LIST VIA BULK API (GET)
     @GetMapping
     public ResponseEntity<List<UserResponse>> getUsers(
             @RequestHeader(value = "X-User-Id", required = false) Long requesterId,

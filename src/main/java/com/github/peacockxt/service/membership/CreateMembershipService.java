@@ -1,8 +1,12 @@
 package com.github.peacockxt.service.membership;
 
+import com.github.peacockxt.dto.request.createrequest.CreateInviteRequest;
+import com.github.peacockxt.dto.response.InviteTicketResponse;
 import com.github.peacockxt.dto.response.MembershipResponse;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.models.CacheInviteTicket;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
 import com.github.peacockxt.models.Membership;
@@ -24,7 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.Optional;
 
 @Service
@@ -32,10 +39,17 @@ import java.util.Optional;
 @Slf4j
 public class CreateMembershipService {
 
+    private static final int DEFAULT_INVITE_EXPIRES_MINUTES = 1440;
+    private static final int MIN_INVITE_EXPIRES_MINUTES = 5;
+    private static final int MAX_INVITE_EXPIRES_MINUTES = 10080;
+    private static final int INVITE_CODE_BYTES = 9;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final MembershipRepository membershipRepository;
     private final TeamRepository teamRepository;
     private final UserRepository userRepository;
     private final MembershipRedisDao membershipRedisDao;
+    private final TicketRedisDao ticketRedisDao;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
 
@@ -134,6 +148,158 @@ public class CreateMembershipService {
         boolean isActive = (targetStatus == MembershipStatus.ACTIVE);
         afterCommit(() -> saveMembershipToCache(userId, teamId, cacheMembership, isActive));
         return toResponse(cacheMembership);
+    }
+
+    /**
+     * Admin/Owner action: creates a temporary Redis-backed invite link for the team.
+     */
+    public InviteTicketResponse createInvite(Long adminUserId, Long teamId, CreateInviteRequest request) {
+        accessGuard.requireTeamAdmin(adminUserId, teamId);
+        CacheTeam team = accessGuard.requireActiveTeam(teamId);
+
+        String resolvedRole = TeamRole.MEMBER.getValue();
+        if (request != null && request.role() != null) {
+            if (request.role().isBlank()) {
+                throw AppException.badRequest("Role must be one of ADMIN, LEADER, MEMBER, READER");
+            }
+            String normalizedRole = TeamRole.normalizeAssignable(request.role());
+            if (normalizedRole == null) {
+                throw AppException.badRequest("Role must be one of ADMIN, LEADER, MEMBER, READER");
+            }
+            resolvedRole = normalizedRole;
+        }
+
+        int expiresInMinutes = (request != null && request.expiresInMinutes() != null)
+                ? request.expiresInMinutes()
+                : DEFAULT_INVITE_EXPIRES_MINUTES;
+        if (expiresInMinutes < MIN_INVITE_EXPIRES_MINUTES || expiresInMinutes > MAX_INVITE_EXPIRES_MINUTES) {
+            throw AppException.badRequest("Invite expiration must be between 5 minutes and 7 days");
+        }
+
+        Integer maxUses = (request != null) ? request.maxUses() : null;
+        if (maxUses != null && (maxUses < 1 || maxUses > 1000)) {
+            throw AppException.badRequest("maxUses must be between 1 and 1000");
+        }
+
+        String code = generateInviteCode();
+        Duration ttl = Duration.ofMinutes(expiresInMinutes);
+        LocalDateTime expiresAt = LocalDateTime.now().plus(ttl);
+
+        CacheInviteTicket ticket = CacheInviteTicket.builder()
+                .code(code)
+                .teamId(teamId)
+                .role(resolvedRole)
+                .createdBy(adminUserId)
+                .remainingUses(maxUses)
+                .expiresAt(expiresAt)
+                .build();
+
+        ticketRedisDao.saveInviteTicket(ticket, ttl);
+        return toInviteResponse(ticket, team);
+    }
+
+    /**
+     * Authenticated user preview: inspects an invite link without consuming a use.
+     */
+    public InviteTicketResponse previewInvite(Long userId, String code) {
+        accessGuard.requireActiveCaller(userId);
+        String trimmedCode = requireInviteCode(code);
+
+        CacheInviteTicket ticket = ticketRedisDao.getInviteTicket(trimmedCode);
+        if (ticket == null) {
+            throw AppException.notFound("Invite link is invalid or expired");
+        }
+        CacheTeam team = accessGuard.requireActiveTeam(ticket.getTeamId());
+        return toInviteResponse(ticket, team);
+    }
+
+    /**
+     * Authenticated user action: redeems an invite link to join directly as ACTIVE (even for PRIVATE teams).
+     * Verifies caller is not already ACTIVE before atomically decrementing {@code remainingUses}.
+     */
+    @Transactional
+    public MembershipResponse acceptInvite(Long userId, String code) {
+        accessGuard.requireActiveCaller(userId);
+        String trimmedCode = requireInviteCode(code);
+
+        CacheInviteTicket preview = ticketRedisDao.getInviteTicket(trimmedCode);
+        if (preview == null) {
+            throw AppException.notFound("Invite link is invalid or expired");
+        }
+        Long teamId = preview.getTeamId();
+        accessGuard.requireActiveTeam(teamId);
+
+        Optional<Membership> existingOpt = membershipRepository.findByUserIdAndTeamId(userId, teamId);
+        if (existingOpt.isPresent() && MembershipStatus.isActive(existingOpt.get().getStatus())) {
+            throw AppException.conflict("You are already an active member of this team");
+        }
+
+        CacheInviteTicket consumed = ticketRedisDao.consumeInviteTicket(trimmedCode);
+        if (consumed == null) {
+            throw AppException.notFound("Invite link is invalid or expired");
+        }
+
+        String resolvedRole = TeamRole.normalizeAssignable(consumed.getRole());
+        if (resolvedRole == null) {
+            resolvedRole = TeamRole.MEMBER.getValue();
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        Membership saved;
+        if (existingOpt.isPresent()) {
+            Membership existing = existingOpt.get();
+            existing.setRole(resolvedRole);
+            existing.setStatus(MembershipStatus.ACTIVE.getValue());
+            existing.setJoinedAt(now);
+            existing.setUpdatedAt(now);
+            saved = membershipRepository.save(existing);
+        } else {
+            Membership created = buildMembership(userId, teamId, resolvedRole, MembershipStatus.ACTIVE.getValue(), now);
+            saved = membershipRepository.save(created);
+        }
+
+        CacheMembership cacheMembership = MembershipProvider.toCacheMembership(saved);
+        afterCommit(() -> saveMembershipToCache(userId, teamId, cacheMembership, true));
+        return toResponse(cacheMembership);
+    }
+
+    /**
+     * Admin/Owner action: revokes an active invite link belonging to the specified team.
+     */
+    public void revokeInvite(Long adminUserId, Long teamId, String code) {
+        accessGuard.requireTeamAdmin(adminUserId, teamId);
+        String trimmedCode = requireInviteCode(code);
+
+        CacheInviteTicket ticket = ticketRedisDao.getInviteTicket(trimmedCode);
+        if (ticket == null || !teamId.equals(ticket.getTeamId())) {
+            throw AppException.notFound("Invite link not found in this team");
+        }
+        ticketRedisDao.deleteInviteTicket(trimmedCode);
+    }
+
+    private String requireInviteCode(String code) {
+        if (code == null || code.isBlank()) {
+            throw AppException.badRequest("Invite code is required");
+        }
+        return code.trim();
+    }
+
+    private String generateInviteCode() {
+        byte[] bytes = new byte[INVITE_CODE_BYTES];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private InviteTicketResponse toInviteResponse(CacheInviteTicket ticket, CacheTeam team) {
+        return InviteTicketResponse.builder()
+                .code(ticket.getCode())
+                .teamId(team.getTeamId())
+                .teamName(team.getName())
+                .teamDescription(team.getDescription())
+                .role(ticket.getRole())
+                .remainingUses(ticket.getRemainingUses())
+                .expiresAt(ticket.getExpiresAt())
+                .build();
     }
 
     private void saveMembershipToCache(Long userId, Long teamId, CacheMembership membership, boolean addToActiveSets) {

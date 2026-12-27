@@ -455,4 +455,114 @@ class TeamControllerTest extends AbstractIntegrationTest {
                 "SELECT status FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_DESIGN);
         assertThat(dbStatus).isEqualTo("DELETED");
     }
+
+    @Test
+    void updateTeam_renameAndBlankFieldGuards_updatesNamePreservesOmittedFieldsAndRejectsBlank() throws Exception {
+        // Blank name / description / type / empty payload -> 400 VALIDATION_ERROR
+        mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        String originalDesc = jdbcTemplate.queryForObject(
+                "SELECT description FROM `team` WHERE team_id = ?", String.class, SeedData.TEAM_PHOENIX_DEV);
+
+        // Rename only (omit description & type) -> keeps existing description & type, emits UPDATE_TEAM
+        String routingKey = WebsocketDestination.TEAM.getDestination(SeedData.TEAM_PHOENIX_DEV);
+        InternalEvent<?> event = captureRabbitEvent(routingKey, () ->
+                mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_DEV)
+                                .header("X-Idempotency-Key", newIdempotencyKey())
+                                .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"  Phoenix Engineering  \"}"))
+                        .andExpect(status().isOk())
+        );
+
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT name, description, type FROM `team` WHERE team_id = ?", SeedData.TEAM_PHOENIX_DEV);
+        assertThat(row.get("name")).isEqualTo("Phoenix Engineering");
+        assertThat(row.get("description")).isEqualTo(originalDesc);
+        assertThat(row.get("type")).isEqualTo("PUBLIC");
+        assertThat(event).isNotNull();
+        assertThat(event.getEventType()).isEqualTo("UPDATE_TEAM");
+    }
+
+    @Test
+    void searchPublicTeams_exactMatchWarmsCacheHidesPrivateAndDeletedAndReflectsUpdates() throws Exception {
+        // 1) Search PUBLIC team as non-member (Sarah is NOT in Team 2) -> 200 OK & warms TEAM_SEARCH_NAME + TEAM_INFO
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "  phoenix sales  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].teamId").value(SeedData.TEAM_PHOENIX_SALES))
+                .andExpect(jsonPath("$[0].name").value("Phoenix Sales"))
+                .andExpect(jsonPath("$[0].type").value("PUBLIC"));
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_SEARCH_NAME.build("phoenix sales"))).isTrue();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INFO.build(SeedData.TEAM_PHOENIX_SALES))).isTrue();
+
+        // 2) Second call served cleanly from cache
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "Phoenix Sales"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].teamId").value(SeedData.TEAM_PHOENIX_SALES));
+
+        // 3) PRIVATE team & DELETED team must NEVER be returned
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "Phoenix Design"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "Phoenix Master"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        // 4) Switching Team 2 from PUBLIC -> PRIVATE evicts search cache immediately
+        mockMvc.perform(put("/api/v1/teams/{teamId}", SeedData.TEAM_PHOENIX_SALES)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"PRIVATE\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_SEARCH_NAME.build("phoenix sales"))).isFalse();
+
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "Phoenix Sales"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        // 5) Blank query -> 400 VALIDATION_ERROR
+        mockMvc.perform(get("/api/v1/teams/search")
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1)
+                        .param("name", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+    }
 }

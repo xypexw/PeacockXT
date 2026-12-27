@@ -1,16 +1,22 @@
 package com.github.peacockxt;
 
 import com.github.peacockxt.infrastructure.constants.RedisKey;
+import com.github.peacockxt.service.user.UserLoginService;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
+import com.google.api.client.json.webtoken.JsonWebSignature;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -27,6 +33,9 @@ class AuthControllerTest extends AbstractIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @MockitoBean
+    private GoogleIdTokenVerifier googleIdTokenVerifier;
 
     @BeforeEach
     void setKnownPasswordForSeedMarcus() {
@@ -349,5 +358,317 @@ class AuthControllerTest extends AbstractIntegrationTest {
                 String.class, SeedData.USER_SARAH_LEADER_T1
         );
         assertThat(sentinel).isEqualTo("avatars/sentinel.webp");
+    }
+
+    @Test
+    void register_validRequest_createsUserWarmsCacheIssuesTokensAndAllowsLogin() throws Exception {
+        MvcResult registerRes = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "New.Dev_01",
+                                "email", "New.Dev01@Peacock.Test",
+                                "password", "StrongPass123!",
+                                "firstName", "  Linh  ",
+                                "lastName", "  Tran  "
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn();
+
+        var body = objectMapper.readTree(registerRes.getResponse().getContentAsString());
+        String accessToken = body.get("accessToken").asText();
+        String refreshToken = body.get("refreshToken").asText();
+
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT user_id, user_name, email, first_name, last_name, password, avatar_url, status, system_role " +
+                        "FROM `user` WHERE user_name = 'new.dev_01'"
+        );
+        Long newUserId = ((Number) row.get("user_id")).longValue();
+        assertThat(row.get("email")).isEqualTo("new.dev01@peacock.test");
+        assertThat(row.get("first_name")).isEqualTo("Linh");
+        assertThat(row.get("last_name")).isEqualTo("Tran");
+        assertThat(row.get("avatar_url")).isEqualTo("default_avatar");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat(row.get("system_role")).isEqualTo("MEMBER");
+        assertThat(passwordEncoder.matches("StrongPass123!", (String) row.get("password"))).isTrue();
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.USER_PROFILE.build(newUserId))).isTrue();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.USER_MAPPING_USERNAME.build("new.dev_01"))).isTrue();
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.SESSION_TOKEN.build(accessToken)))
+                .isEqualTo(String.valueOf(newUserId));
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.REFRESH_TOKEN.build(refreshToken)))
+                .isEqualTo(String.valueOf(newUserId));
+
+        // Newly registered user can immediately log in with the same credentials
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "new.dev_01",
+                                "password", "StrongPass123!"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
+    @Test
+    void register_duplicateUsernameOrEmailAndInvalidInputs_returns409And400() throws Exception {
+        // Duplicate username -> 409 CONFLICT
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", SeedData.USERNAME_MARCUS,
+                                "email", "unique.email@peacock.test",
+                                "password", "StrongPass123!",
+                                "firstName", "Test",
+                                "lastName", "User"
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("CONFLICT"))
+                .andExpect(jsonPath("$.message").value("Username already exists"));
+
+        // Duplicate email -> 409 CONFLICT
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "unique.user",
+                                "email", "marcus.chen@phoenixdigital.io",
+                                "password", "StrongPass123!",
+                                "firstName", "Test",
+                                "lastName", "User"
+                        ))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("CONFLICT"))
+                .andExpect(jsonPath("$.message").value("Email already exists"));
+
+        // Blank fields / weak password / invalid email -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "   ",
+                                "email", "not-an-email",
+                                "password", "123",
+                                "firstName", " ",
+                                "lastName", " "
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void oauth2Login_googleNewUserAndReturningUser_provisionsIdentityWarmsCacheAndBlocksLocalPassword() throws Exception {
+        GoogleIdToken firstToken = buildGoogleIdToken(
+                "google-sub-001", "Alice.OAuth@Gmail.com", true, "Alice", "Nguyen"
+        );
+        when(googleIdTokenVerifier.verify("valid-google-new-token")).thenReturn(firstToken);
+
+        // 1) First-time OAuth2 login -> JIT creates user + user_oauth_identity and returns JWT pair
+        MvcResult firstRes = mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "google",
+                                "token", "valid-google-new-token"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andReturn();
+
+        var firstBody = objectMapper.readTree(firstRes.getResponse().getContentAsString());
+        String accessToken = firstBody.get("accessToken").asText();
+        String refreshToken = firstBody.get("refreshToken").asText();
+
+        Map<String, Object> userRow = jdbcTemplate.queryForMap(
+                "SELECT user_id, user_name, email, first_name, last_name, password, avatar_url, status, system_role " +
+                        "FROM `user` WHERE email = 'alice.oauth@gmail.com'"
+        );
+        Long newUserId = ((Number) userRow.get("user_id")).longValue();
+        assertThat(userRow.get("user_name")).isEqualTo("alice.oauth");
+        assertThat(userRow.get("first_name")).isEqualTo("Alice");
+        assertThat(userRow.get("last_name")).isEqualTo("Nguyen");
+        assertThat(userRow.get("password")).isEqualTo(UserLoginService.OAUTH2_NO_LOCAL_PASSWORD);
+        assertThat(userRow.get("avatar_url")).isEqualTo("default_avatar");
+        assertThat(userRow.get("status")).isEqualTo("ACTIVE");
+        assertThat(userRow.get("system_role")).isEqualTo("MEMBER");
+
+        Map<String, Object> identityRow = jdbcTemplate.queryForMap(
+                "SELECT user_id, provider, provider_user_id, provider_email " +
+                        "FROM `user_oauth_identity` WHERE provider = 'GOOGLE' AND provider_user_id = 'google-sub-001'"
+        );
+        assertThat(((Number) identityRow.get("user_id")).longValue()).isEqualTo(newUserId);
+        assertThat(identityRow.get("provider_email")).isEqualTo("alice.oauth@gmail.com");
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.USER_PROFILE.build(newUserId))).isTrue();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.USER_MAPPING_USERNAME.build("alice.oauth"))).isTrue();
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.SESSION_TOKEN.build(accessToken)))
+                .isEqualTo(String.valueOf(newUserId));
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.REFRESH_TOKEN.build(refreshToken)))
+                .isEqualTo(String.valueOf(newUserId));
+
+        // 2) OAuth-only account must reject local password login even if sentinel string is submitted
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "alice.oauth",
+                                "password", UserLoginService.OAUTH2_NO_LOCAL_PASSWORD
+                        ))))
+                .andExpect(status().isUnauthorized());
+
+        // 3) Returning user resolves by immutable (GOOGLE, sub) without creating duplicate accounts
+        GoogleIdToken returningToken = buildGoogleIdToken(
+                "google-sub-001", "alice.new.email@gmail.com", true, "Alice", "Nguyen"
+        );
+        when(googleIdTokenVerifier.verify("valid-google-return-token")).thenReturn(returningToken);
+
+        MvcResult returnRes = mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "valid-google-return-token"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andReturn();
+
+        String returnAccessToken = objectMapper.readTree(returnRes.getResponse().getContentAsString())
+                .get("accessToken").asText();
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.SESSION_TOKEN.build(returnAccessToken)))
+                .isEqualTo(String.valueOf(newUserId));
+
+        Integer identityCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `user_oauth_identity` WHERE user_id = ?", Integer.class, newUserId
+        );
+        assertThat(identityCount).isEqualTo(1);
+    }
+
+    @Test
+    void oauth2Login_googleVerifiedExistingEmail_autoLinksToExistingUser() throws Exception {
+        GoogleIdToken marcusToken = buildGoogleIdToken(
+                "google-sub-marcus", "marcus.chen@phoenixdigital.io", true, "Marcus", "Chen"
+        );
+        when(googleIdTokenVerifier.verify("valid-google-marcus-token")).thenReturn(marcusToken);
+
+        MvcResult res = mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "valid-google-marcus-token"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andReturn();
+
+        String accessToken = objectMapper.readTree(res.getResponse().getContentAsString()).get("accessToken").asText();
+        assertThat(stringRedisTemplate.opsForValue().get(RedisKey.SESSION_TOKEN.build(accessToken)))
+                .isEqualTo(String.valueOf(SeedData.USER_MARCUS_ADMIN));
+
+        Long linkedUserId = jdbcTemplate.queryForObject(
+                "SELECT user_id FROM `user_oauth_identity` WHERE provider = 'GOOGLE' AND provider_user_id = 'google-sub-marcus'",
+                Long.class
+        );
+        assertThat(linkedUserId).isEqualTo(SeedData.USER_MARCUS_ADMIN);
+
+        // Local password login continues to work alongside linked Google identity
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", SeedData.USERNAME_MARCUS,
+                                "password", KNOWN_PASSWORD
+                        ))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void oauth2Login_securityAndValidationGuards_rejectsUnverifiedBannedInvalidAndUnsupported() throws Exception {
+        // 1) Unverified email -> 403 FORBIDDEN (prevents account takeover on existing email)
+        GoogleIdToken unverifiedToken = buildGoogleIdToken(
+                "google-sub-unverified", "marcus.chen@phoenixdigital.io", false, "Attacker", "Test"
+        );
+        when(googleIdTokenVerifier.verify("unverified-google-token")).thenReturn(unverifiedToken);
+
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "unverified-google-token"
+                        ))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+
+        Integer linkedCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM `user_oauth_identity` WHERE provider_user_id = 'google-sub-unverified'",
+                Integer.class
+        );
+        assertThat(linkedCount).isZero();
+
+        // 2) Banned existing user -> 403 FORBIDDEN even with valid verified Google token
+        jdbcTemplate.update("UPDATE `user` SET status = 'BANNED' WHERE user_id = ?", SeedData.USER_MARCUS_ADMIN);
+        GoogleIdToken bannedToken = buildGoogleIdToken(
+                "google-sub-banned", "marcus.chen@phoenixdigital.io", true, "Marcus", "Chen"
+        );
+        when(googleIdTokenVerifier.verify("banned-google-token")).thenReturn(bannedToken);
+
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "banned-google-token"
+                        ))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+
+        // 3) Invalid / malformed Google token -> 401 UNAUTHORIZED
+        when(googleIdTokenVerifier.verify("expired-token")).thenReturn(null);
+        when(googleIdTokenVerifier.verify("malformed-token")).thenThrow(new IllegalArgumentException("bad jwt"));
+
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "expired-token"
+                        ))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("UNAUTHORIZED"));
+
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GOOGLE",
+                                "token", "malformed-token"
+                        ))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("UNAUTHORIZED"));
+
+        // 4) Unsupported provider & blank inputs -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "provider", "GITHUB",
+                                "token", "some-token"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/auth/oauth2/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"provider\":\" \",\"token\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+    }
+
+    private GoogleIdToken buildGoogleIdToken(
+            String subject,
+            String email,
+            boolean emailVerified,
+            String givenName,
+            String familyName
+    ) {
+        GoogleIdToken.Payload payload = new GoogleIdToken.Payload();
+        payload.setSubject(subject);
+        payload.setEmail(email);
+        payload.setEmailVerified(emailVerified);
+        payload.set("given_name", givenName);
+        payload.set("family_name", familyName);
+        return new GoogleIdToken(new JsonWebSignature.Header(), payload, new byte[0], new byte[0]);
     }
 }

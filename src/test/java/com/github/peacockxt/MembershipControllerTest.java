@@ -517,4 +517,151 @@ class MembershipControllerTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.role").value("LEADER"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
     }
+
+    @Test
+    void inviteLinkFlow_createPreviewAcceptWithMaxUsesSnowflakeSafetyAndRevoke() throws Exception {
+        // 1) Non-admin (Alex = LEADER of Team 3) cannot create invite -> 403 FORBIDDEN
+        mockMvc.perform(post("/api/v1/teams/{teamId}/invites", SeedData.TEAM_PHOENIX_DESIGN)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_ALEX_LEADER_T3)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"MEMBER\"}"))
+                .andExpect(status().isForbidden());
+
+        // 2) Admin cannot create invite with OWNER or blank role -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/v1/teams/{teamId}/invites", SeedData.TEAM_PHOENIX_DESIGN)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"OWNER\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/v1/teams/{teamId}/invites", SeedData.TEAM_PHOENIX_DESIGN)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+
+        // 3) Create a fresh PRIVATE team (generates a real 59-bit Snowflake teamId) to verify Lua precision
+        mockMvc.perform(post("/api/v1/teams")
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "E2EE Secret Guild",
+                                "description", "Invite-only team",
+                                "type", "PRIVATE"
+                        ))))
+                .andExpect(status().isCreated());
+
+        Long snowflakeTeamId = jdbcTemplate.queryForObject(
+                "SELECT team_id FROM `team` WHERE name = 'E2EE Secret Guild'", Long.class);
+        assertThat(snowflakeTeamId).isNotNull();
+
+        // 4) Marcus creates a 2-use invite link with LEADER role
+        MvcResult createRes = mockMvc.perform(post("/api/v1/teams/{teamId}/invites", snowflakeTeamId)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "role", "LEADER",
+                                "expiresInMinutes", 60,
+                                "maxUses", 2
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").isNotEmpty())
+                .andExpect(jsonPath("$.teamId").value(snowflakeTeamId))
+                .andExpect(jsonPath("$.teamName").value("E2EE Secret Guild"))
+                .andExpect(jsonPath("$.role").value("LEADER"))
+                .andExpect(jsonPath("$.remainingUses").value(2))
+                .andReturn();
+
+        String code = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("code").asText();
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INVITE_TICKET.build(code))).isTrue();
+
+        // 5) Sarah previews invite without consuming a use
+        mockMvc.perform(get("/api/v1/invites/{code}", code)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamId").value(snowflakeTeamId))
+                .andExpect(jsonPath("$.remainingUses").value(2));
+
+        // 6) Already-ACTIVE Marcus accepting gets 409 WITHOUT burning any invite use
+        mockMvc.perform(post("/api/v1/invites/{code}/accept", code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("CONFLICT"));
+
+        mockMvc.perform(get("/api/v1/invites/{code}", code)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remainingUses").value(2));
+
+        // 7) Sarah requests join (PENDING), then accepts invite -> promoted directly to ACTIVE LEADER; remainingUses -> 1
+        mockMvc.perform(post("/api/v1/teams/{teamId}/memberships/join", snowflakeTeamId)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+
+        mockMvc.perform(post("/api/v1/invites/{code}/accept", code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.teamId").value(snowflakeTeamId))
+                .andExpect(jsonPath("$.role").value("LEADER"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        // Verify Lua cjson preserved exact 59-bit Snowflake teamId after decrementing remainingUses to 1
+        mockMvc.perform(get("/api/v1/invites/{code}", code)
+                        .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamId").value(snowflakeTeamId))
+                .andExpect(jsonPath("$.remainingUses").value(1));
+
+        // 8) James accepts final use -> ACTIVE LEADER and Redis ticket key is deleted immediately
+        mockMvc.perform(post("/api/v1/invites/{code}/accept", code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_JAMES_MEMBER_T1))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.teamId").value(snowflakeTeamId))
+                .andExpect(jsonPath("$.role").value("LEADER"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INVITE_TICKET.build(code))).isFalse();
+
+        // 9) Exhausted ticket returns 404 NOT_FOUND for Michael
+        mockMvc.perform(post("/api/v1/invites/{code}/accept", code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MICHAEL_LEADER_T2))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("NOT_FOUND"));
+
+        // 10) Create unlimited invite for Team 3, verify cross-team revoke fails (404), same-team revoke succeeds (204)
+        MvcResult unlimitedRes = mockMvc.perform(post("/api/v1/teams/{teamId}/invites", SeedData.TEAM_PHOENIX_DESIGN)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.remainingUses").doesNotExist())
+                .andReturn();
+
+        String team3Code = objectMapper.readTree(unlimitedRes.getResponse().getContentAsString()).get("code").asText();
+
+        mockMvc.perform(delete("/api/v1/teams/{teamId}/invites/{code}", SeedData.TEAM_PHOENIX_DEV, team3Code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(delete("/api/v1/teams/{teamId}/invites/{code}", SeedData.TEAM_PHOENIX_DESIGN, team3Code)
+                        .header("X-Idempotency-Key", newIdempotencyKey())
+                        .header("X-User-Id", SeedData.USER_MARCUS_ADMIN))
+                .andExpect(status().isNoContent());
+
+        assertThat(stringRedisTemplate.hasKey(RedisKey.TEAM_INVITE_TICKET.build(team3Code))).isFalse();
+    }
 }

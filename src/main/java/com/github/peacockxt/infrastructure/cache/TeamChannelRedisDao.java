@@ -2,6 +2,7 @@ package com.github.peacockxt.infrastructure.cache;
 
 import com.github.peacockxt.infrastructure.cache.models.CacheChannel;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
+import com.github.peacockxt.infrastructure.cache.models.CacheTeamSearchResult;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Range;
@@ -37,6 +38,7 @@ public class TeamChannelRedisDao {
     private final RedisTemplate<String, CacheChannel> channelRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisTemplate<String, CacheTeam> teamRedisTemplate;
+    private final RedisTemplate<String, CacheTeamSearchResult> teamSearchRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
@@ -202,6 +204,39 @@ public class TeamChannelRedisDao {
             }
             redisBatch.multiSetWithTtl(teamRedisTemplate, teamMap, addJitter(RedisKey.TEAM_INFO.getTtl()));
         }, "saveTeamInfoBatch: size=" + teams.size());
+    }
+
+    // ==========================================
+    // 2.1 TEAM NAME SEARCH CACHE (EXACT MATCH)
+    // ==========================================
+
+    public CacheTeamSearchResult getTeamSearchResult(String normalizedName) {
+        if (normalizedName == null || normalizedName.isBlank()) return null;
+        return redisGuard.safeRead(
+                () -> teamSearchRedisTemplate.opsForValue().get(RedisKey.TEAM_SEARCH_NAME.build(normalizedName)),
+                null,
+                "getTeamSearchResult: name=" + normalizedName
+        );
+    }
+
+    public void saveTeamSearchResult(String normalizedName, CacheTeamSearchResult result) {
+        if (normalizedName == null || normalizedName.isBlank() || result == null) return;
+        redisGuard.safeWrite(
+                () -> teamSearchRedisTemplate.opsForValue().set(
+                        RedisKey.TEAM_SEARCH_NAME.build(normalizedName),
+                        result,
+                        RedisKey.TEAM_SEARCH_NAME.getTtl()
+                ),
+                "saveTeamSearchResult: name=" + normalizedName
+        );
+    }
+
+    public void deleteTeamSearchResult(String normalizedName) {
+        if (normalizedName == null || normalizedName.isBlank()) return;
+        redisGuard.safeInvalidate(
+                () -> teamSearchRedisTemplate.delete(RedisKey.TEAM_SEARCH_NAME.build(normalizedName)),
+                "deleteTeamSearchResult: name=" + normalizedName
+        );
     }
 
     // ==========================================

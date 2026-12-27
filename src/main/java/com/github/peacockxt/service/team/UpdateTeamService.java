@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Service
 @Slf4j
@@ -34,23 +35,47 @@ public class UpdateTeamService {
     private final LocalEventDispatcher localEventDispatcher;
 
     @Transactional
-    public void updateTeamService(Long teamId, Long userId, String description, String type) {
+    public void updateTeamService(Long teamId, Long userId, String name, String description, String type) {
         accessGuard.requireTeamAdmin(userId, teamId);
+
+        if (name == null && description == null && type == null) {
+            throw AppException.badRequest("At least one team field must be provided");
+        }
+        if (name != null && name.isBlank()) {
+            throw AppException.badRequest("Team name must not be blank");
+        }
+        if (description != null && description.isBlank()) {
+            throw AppException.badRequest("Team description must not be blank");
+        }
+        String resolvedType = null;
+        if (type != null) {
+            if (type.isBlank()) {
+                throw AppException.badRequest("Team type must be PUBLIC or PRIVATE");
+            }
+            TeamType parsed = TeamType.parse(type);
+            if (parsed == null) {
+                throw AppException.badRequest("Team type must be PUBLIC or PRIVATE");
+            }
+            resolvedType = parsed.getValue();
+        }
 
         Team team = teamRepository.getTeamByTeamId(teamId);
         if (team == null || EntityStatus.DELETED.matches(team.getStatus())) {
             throw AppException.notFound("Team not found");
         }
 
-        if (type != null && !type.isBlank()) {
-            TeamType parsed = TeamType.parse(type);
-            if (parsed == null) {
-                throw AppException.badRequest("Team type must be PUBLIC or PRIVATE");
-            }
-            team.setType(parsed.getValue());
+        String oldNormalizedName = team.getName() != null ? team.getName().trim().toLowerCase(Locale.ROOT) : null;
+
+        if (name != null) {
+            team.setName(name.trim());
+        }
+        if (description != null) {
+            team.setDescription(description.trim());
+        }
+        if (resolvedType != null) {
+            team.setType(resolvedType);
         }
 
-        team.setDescription(description);
         team.setStatus(EntityStatus.UPDATED.getValue());
         team.setUpdateBy(userId);
         team.setUpdateAt(LocalDateTime.now());
@@ -59,15 +84,25 @@ public class UpdateTeamService {
         localEventDispatcher.dispatchToRabbitMQ(internalEventBuilder(team));
 
         CacheTeam cacheTeam = TeamProvider.toCacheTeam(team);
+        String newNormalizedName = team.getName() != null ? team.getName().trim().toLowerCase(Locale.ROOT) : null;
+        Runnable syncCaches = () -> {
+            teamChannelRedisDao.saveTeamInfo(cacheTeam);
+            if (oldNormalizedName != null && !oldNormalizedName.isBlank()) {
+                teamChannelRedisDao.deleteTeamSearchResult(oldNormalizedName);
+            }
+            if (newNormalizedName != null && !newNormalizedName.isBlank() && !newNormalizedName.equals(oldNormalizedName)) {
+                teamChannelRedisDao.deleteTeamSearchResult(newNormalizedName);
+            }
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    teamChannelRedisDao.saveTeamInfo(cacheTeam);
+                    syncCaches.run();
                 }
             });
         } else {
-            teamChannelRedisDao.saveTeamInfo(cacheTeam);
+            syncCaches.run();
         }
     }
 

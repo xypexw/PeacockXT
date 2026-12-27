@@ -15,10 +15,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
+
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class UserLoginService {
+
+    public static final String OAUTH2_NO_LOCAL_PASSWORD = "!OAUTH2_NO_LOCAL_PASSWORD!";
 
     private static final int ACCESS_TOKEN_EXP = 900_000;
     private static final int REFRESH_TOKEN_EXP = 604_800_000;
@@ -38,6 +42,7 @@ public class UserLoginService {
         User user = userRepository.getUserByUserName(request.username());
 
         if (user == null || user.getPassword() == null
+                || OAUTH2_NO_LOCAL_PASSWORD.equals(user.getPassword())
                 || !passwordEncoder.matches(request.password(), user.getPassword())) {
             throw AppException.unauthorized("Invalid username or password");
         }
@@ -46,11 +51,18 @@ public class UserLoginService {
             throw AppException.forbidden("Account is locked or disabled");
         }
 
+        return issueTokensForUser(user);
+    }
+
+    TokenResponse issueTokensForUser(User user) {
         String accessToken = jwtService.generateAccessToken(user.getUserId(), user.getUserName(), user.getSystemRole(), ACCESS_TOKEN_EXP);
         String refreshToken = jwtService.generateRefreshToken(user.getUserId(), REFRESH_TOKEN_EXP);
 
         CacheUser cacheUser = UserProvider.toCacheUser(user);
         userSessionRedisDao.saveUserProfile(user.getUserId(), cacheUser);
+        if (user.getUserName() != null && !user.getUserName().isBlank()) {
+            userSessionRedisDao.mapUsernameToId(user.getUserName().trim().toLowerCase(Locale.ROOT), user.getUserId());
+        }
         userSessionRedisDao.saveSessionToken(user.getUserId(), accessToken);
         userSessionRedisDao.saveRefreshToken(user.getUserId(), refreshToken);
 
@@ -70,7 +82,7 @@ public class UserLoginService {
             throw AppException.forbidden("Refresh token is invalid or expired");
         }
 
-        Long userId = Long.parseLong(userIdStr);
+        long userId = Long.parseLong(userIdStr);
         User user = userRepository.getUserByUserId(userId);
         if (user == null) {
             throw AppException.forbidden("User does not exist");
