@@ -22,7 +22,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class PrivateSessionRedisDao {
+public class PrivateSessionRedisStore {
 
     private static final int MAX_INDEX_SIZE = 1_000;
 
@@ -32,16 +32,16 @@ public class PrivateSessionRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cacheSession(CachePrivateSession session) {
-        if (session == null || session.getId() == null) {
+        if (session == null || session.id() == null) {
             return;
         }
         redisGuard.safeWrite(
                 () -> privateSessionRedisTemplate.opsForValue().set(
-                        RedisKey.PRIVATE_SESSION_INFO.build(session.getId()),
+                        RedisKey.PRIVATE_SESSION_INFO.build(session.id()),
                         session,
                         addJitter(RedisKey.PRIVATE_SESSION_INFO.getTtl())
                 ),
-                "cacheSession: sessionId=" + session.getId()
+                "cacheSession: sessionId=" + session.id()
         );
     }
 
@@ -133,8 +133,8 @@ public class PrivateSessionRedisDao {
         redisGuard.safeWrite(() -> {
             var sessionMap = HashMap.<String, CachePrivateSession>newHashMap(sessions.size());
             for (CachePrivateSession session : sessions) {
-                if (session != null && session.getId() != null) {
-                    sessionMap.put(RedisKey.PRIVATE_SESSION_INFO.build(session.getId()), session);
+                if (session != null && session.id() != null) {
+                    sessionMap.put(RedisKey.PRIVATE_SESSION_INFO.build(session.id()), session);
                 }
             }
             redisBatch.multiSetWithTtl(

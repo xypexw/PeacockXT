@@ -24,7 +24,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class MessageRedisDao {
+public class MessageRedisStore {
 
     private static final int MAX_INDEX_SIZE = 300;
 
@@ -34,12 +34,12 @@ public class MessageRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cacheMessageAndIndex(Long channelId, CacheMessage message) {
-        if (channelId == null || message == null || message.getMessageId() == null) {
+        if (channelId == null || message == null || message.messageId() == null) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
-            Long messageId = message.getMessageId();
+            Long messageId = message.messageId();
 
             messageRedisTemplate.opsForValue().set(
                     RedisKey.MESSAGE_DATA.build(messageId),
@@ -56,7 +56,7 @@ public class MessageRedisDao {
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "cacheMessageAndIndex: channelId=" + channelId + ", messageId=" + message.getMessageId());
+        }, "cacheMessageAndIndex: channelId=" + channelId + ", messageId=" + message.messageId());
     }
 
     public CacheMessage findMessage(Long messageId) {
@@ -145,8 +145,8 @@ public class MessageRedisDao {
         redisGuard.safeWrite(() -> {
             var messageMap = HashMap.<String, CacheMessage>newHashMap(messages.size());
             for (CacheMessage message : messages) {
-                if (message != null && message.getMessageId() != null) {
-                    messageMap.put(RedisKey.MESSAGE_DATA.build(message.getMessageId()), message);
+                if (message != null && message.messageId() != null) {
+                    messageMap.put(RedisKey.MESSAGE_DATA.build(message.messageId()), message);
                 }
             }
             redisBatch.multiSetWithTtl(

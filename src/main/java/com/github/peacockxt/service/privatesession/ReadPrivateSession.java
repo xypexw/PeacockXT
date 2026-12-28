@@ -2,7 +2,7 @@ package com.github.peacockxt.service.privatesession;
 
 import com.github.peacockxt.dto.response.PrivateSessionResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePrivateSession;
 import com.github.peacockxt.models.PrivateSession;
 import com.github.peacockxt.repository.implementation.PrivateSessionRepository;
@@ -20,7 +20,7 @@ import static java.lang.Math.min;
 @RequiredArgsConstructor
 public class ReadPrivateSession {
 
-    private final PrivateSessionRedisDao privateSessionRedisDao;
+    private final PrivateSessionRedisStore privateSessionRedisStore;
     private final PrivateSessionRepository privateSessionRepository;
     private final AccessGuard accessGuard;
 
@@ -34,7 +34,7 @@ public class ReadPrivateSession {
         PrivateSession foundSession = privateSessionRepository.findByConnectorIdAndReceiverId(smallerId, largerId)
                 .orElseThrow(() -> AppException.notFound("Private session not found"));
 
-        privateSessionRedisDao.cacheSession(PrivateSessionProvider.toCachePrivateSession(foundSession));
+        privateSessionRedisStore.cacheSession(PrivateSessionProvider.toCachePrivateSession(foundSession));
 
         PrivateSessionResponse privateSessionResponse = new PrivateSessionResponse();
         privateSessionResponse.setPartnerId(targetId);
@@ -54,13 +54,13 @@ public class ReadPrivateSession {
     }
 
     private List<Long> getPrivateSessionIds(Long userId) {
-        Set<Long> ids = privateSessionRedisDao.findUserInboxSessionIds(userId);
+        Set<Long> ids = privateSessionRedisStore.findUserInboxSessionIds(userId);
         if (ids != null && !ids.isEmpty()) {
             return new ArrayList<>(ids);
         }
         List<Long> result = privateSessionRepository.findSessionIdsByUserId(userId);
         if (result != null && !result.isEmpty()) {
-            privateSessionRedisDao.cacheUserInboxIndex(userId, result);
+            privateSessionRedisStore.cacheUserInboxIndex(userId, result);
             return result;
         }
         return Collections.emptyList();
@@ -71,12 +71,12 @@ public class ReadPrivateSession {
             return Collections.emptyList();
         }
 
-        List<CachePrivateSession> cached = privateSessionRedisDao.findSessions(ids);
+        List<CachePrivateSession> cached = privateSessionRedisStore.findSessions(ids);
         Map<Long, CachePrivateSession> map = new HashMap<>(ids.size());
         if (cached != null) {
             for (CachePrivateSession ps : cached) {
                 if (ps != null) {
-                    map.put(ps.getId(), ps);
+                    map.put(ps.id(), ps);
                 }
             }
         }
@@ -93,11 +93,11 @@ public class ReadPrivateSession {
             List<CachePrivateSession> toCache = new ArrayList<>(fromDb.size());
             for (PrivateSession entity : fromDb) {
                 CachePrivateSession cacheSession = PrivateSessionProvider.toCachePrivateSession(entity);
-                map.put(cacheSession.getId(), cacheSession);
+                map.put(cacheSession.id(), cacheSession);
                 toCache.add(cacheSession);
             }
             if (!toCache.isEmpty()) {
-                privateSessionRedisDao.cacheSessions(toCache);
+                privateSessionRedisStore.cacheSessions(toCache);
             }
         }
 
@@ -116,11 +116,11 @@ public class ReadPrivateSession {
         for (CachePrivateSession privateSession : privateSessions) {
             if (privateSession == null) continue;
             PrivateSessionResponse privateSessionResponse = new PrivateSessionResponse();
-            privateSessionResponse.setPrivateSessionId(privateSession.getId());
-            if (privateSession.getConnectorId().equals(userId)) {
-                privateSessionResponse.setPartnerId(privateSession.getReceiverId());
+            privateSessionResponse.setPrivateSessionId(privateSession.id());
+            if (privateSession.connectorId().equals(userId)) {
+                privateSessionResponse.setPartnerId(privateSession.receiverId());
             } else {
-                privateSessionResponse.setPartnerId(privateSession.getConnectorId());
+                privateSessionResponse.setPartnerId(privateSession.connectorId());
             }
             result.add(privateSessionResponse);
         }

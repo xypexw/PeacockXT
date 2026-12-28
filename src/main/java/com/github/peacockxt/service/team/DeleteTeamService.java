@@ -3,10 +3,10 @@ package com.github.peacockxt.service.team;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.TeamPayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.EmojiRedisDao;
-import com.github.peacockxt.infrastructure.cache.EventRedisDao;
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.EmojiRedisStore;
+import com.github.peacockxt.infrastructure.cache.EventRedisStore;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -33,10 +33,10 @@ public class DeleteTeamService {
     private final AccessGuard accessGuard;
     private final DeleteMembershipService deleteMembershipService;
     private final TeamRepository teamRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
-    private final PostRedisDao postRedisDao;
-    private final EventRedisDao eventRedisDao;
-    private final EmojiRedisDao emojiRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
+    private final PostRedisStore postRedisStore;
+    private final EventRedisStore eventRedisStore;
+    private final EmojiRedisStore emojiRedisStore;
     private final LocalEventDispatcher localEventDispatcher;
 
     @Transactional
@@ -71,14 +71,14 @@ public class DeleteTeamService {
     }
 
     private void evictTeamCaches(Long teamId, String normalizedName) {
-        teamChannelRedisDao.evictTeam(teamId);
+        teamChannelRedisStore.evictTeam(teamId);
         if (normalizedName != null && !normalizedName.isBlank()) {
-            teamChannelRedisDao.evictTeamSearchResult(normalizedName);
+            teamChannelRedisStore.evictTeamSearchResult(normalizedName);
         }
-        teamChannelRedisDao.evictTeamChannelIndex(teamId);
-        postRedisDao.evictTeamPostIndex(teamId);
-        eventRedisDao.evictTeamEventIndex(teamId);
-        emojiRedisDao.evictTeamEmojis(teamId);
+        teamChannelRedisStore.evictTeamChannelIndex(teamId);
+        postRedisStore.evictTeamPostIndex(teamId);
+        eventRedisStore.evictTeamEventIndex(teamId);
+        emojiRedisStore.evictTeamEmojis(teamId);
     }
 
     InternalEvent<TeamPayload> internalEventBuilder(Team team) {

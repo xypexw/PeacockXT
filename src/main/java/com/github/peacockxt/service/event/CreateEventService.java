@@ -2,7 +2,7 @@ package com.github.peacockxt.service.event;
 
 import com.github.peacockxt.dto.event.EventPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
-import com.github.peacockxt.infrastructure.cache.EventRedisDao;
+import com.github.peacockxt.infrastructure.cache.EventRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheEvent;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -30,7 +30,7 @@ public class CreateEventService {
 
     private final LocalEventDispatcher localEventDispatcher;
     private final EventRepository eventRepository;
-    private final EventRedisDao eventRedisDao;
+    private final EventRedisStore eventRedisStore;
     private final TeamRepository teamRepository;
     private final AccessGuard accessGuard;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
@@ -60,7 +60,7 @@ public class CreateEventService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                eventRedisDao.cacheEventAndIndex(teamId, cacheEvent);
+                eventRedisStore.cacheEventAndIndex(teamId, cacheEvent);
             }
         });
     }

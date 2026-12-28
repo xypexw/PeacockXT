@@ -1,6 +1,6 @@
 package com.github.peacockxt.controller;
 
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.security.guard.AccessGuard;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +19,7 @@ import java.util.UUID;
 @Slf4j
 public class WsTicketController {
 
-    private final TicketRedisDao ticketRedisDao;
+    private final TicketRedisStore ticketRedisStore;
     private final AccessGuard accessGuard;
 
     public record WsTicketResponse(String ticket, long expiresInSeconds) {}
@@ -31,7 +31,7 @@ public class WsTicketController {
         accessGuard.requireActiveCaller(userId);
 
         String ticket = UUID.randomUUID().toString();
-        ticketRedisDao.saveWsTicket(ticket, userId);
+        ticketRedisStore.saveWsTicket(ticket, userId);
 
         log.debug("Issued WS ticket for userId={}", userId);
 

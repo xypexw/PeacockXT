@@ -2,7 +2,7 @@ package com.github.peacockxt.service.storage;
 
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.infrastructure.cache.models.CacheDirectMessage;
 import com.github.peacockxt.infrastructure.cache.models.CacheMessage;
@@ -31,7 +31,7 @@ public class PrivateStorageService {
     private static final int MAX_FILENAME_LENGTH = 80;
 
     private final PrivateStorageUploader storageUploader;
-    private final TicketRedisDao ticketRedisDao;
+    private final TicketRedisStore ticketRedisStore;
     private final AccessGuard accessGuard;
     private final MessageProvider messageProvider;
     private final DirectMessageProvider directMessageProvider;
@@ -61,7 +61,7 @@ public class PrivateStorageService {
                 accessGuard.requireChannelAccess(userId, channelId, null, true);
                 if (replyToId != null) {
                     CacheMessage replyTarget = messageProvider.findById(replyToId).orElse(null);
-                    if (replyTarget == null || !Objects.equals(channelId, replyTarget.getChannelId())) {
+                    if (replyTarget == null || !Objects.equals(channelId, replyTarget.channelId())) {
                         throw AppException.notFound("Reply target message does not exist in this channel");
                     }
                 }
@@ -74,10 +74,10 @@ public class PrivateStorageService {
                 accessGuard.requireSessionParticipant(userId, sessionId);
                 if (replyToId != null) {
                     CacheDirectMessage replyTarget = directMessageProvider.findById(replyToId).orElse(null);
-                    if (replyTarget == null || !sessionId.equals(replyTarget.getSessionId())) {
+                    if (replyTarget == null || !sessionId.equals(replyTarget.sessionId())) {
                         throw AppException.notFound("Cannot reply to a message from another session");
                     }
-                    if (EntityStatus.DELETED.matches(replyTarget.getStatus())) {
+                    if (EntityStatus.DELETED.matches(replyTarget.status())) {
                         throw AppException.conflict("Cannot reply to a deleted message");
                     }
                 }
@@ -91,10 +91,10 @@ public class PrivateStorageService {
                 if (replyToId != null) {
                     CacheComment replyTarget = commentProvider.findById(replyToId)
                             .orElseThrow(() -> AppException.notFound("Replied comment not found"));
-                    if (!postId.equals(replyTarget.getPostId())) {
+                    if (!postId.equals(replyTarget.postId())) {
                         throw AppException.notFound("Cannot reply to a comment from another post");
                     }
-                    if (EntityStatus.DELETED.matches(replyTarget.getStatus())) {
+                    if (EntityStatus.DELETED.matches(replyTarget.status())) {
                         throw AppException.conflict("Cannot reply to a deleted comment");
                     }
                 }
@@ -123,7 +123,7 @@ public class PrivateStorageService {
                 .contentType(policyData.fields().get("Content-Type"))
                 .build();
 
-        ticketRedisDao.saveUploadTicket(ticket, TICKET_TTL);
+        ticketRedisStore.saveUploadTicket(ticket, TICKET_TTL);
         return policyData;
     }
 

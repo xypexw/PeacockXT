@@ -3,7 +3,7 @@ package com.github.peacockxt.infrastructure.cache;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /**
- * Centralized Lua scripts for atomic Redis operations across cache and ticket DAOs.
+ * Centralized Lua scripts for atomic Redis operations across cache and ticket stores.
  */
 public final class RedisLuaScripts {
 

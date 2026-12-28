@@ -3,7 +3,7 @@ package com.github.peacockxt.service.comment;
 import com.github.peacockxt.dto.event.CommentPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -28,7 +28,7 @@ public class DeleteCommentService {
     private static final String DELETED_CONTENT = "COMMENT HAS BEEN DELETED";
 
     private final CommentRepository commentRepository;
-    private final CommentRedisDao commentRedisDao;
+    private final CommentRedisStore commentRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -45,7 +45,7 @@ public class DeleteCommentService {
         }
 
         boolean isCreator = userId.equals(comment.getCreateBy());
-        if (!isCreator && !TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!isCreator && !TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("User must be Creator or Team Admin to delete this comment");
         }
 
@@ -61,8 +61,8 @@ public class DeleteCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.evictComment(commentId);
-                commentRedisDao.removeCommentFromIndex(postId, commentId);
+                commentRedisStore.evictComment(commentId);
+                commentRedisStore.removeCommentFromIndex(postId, commentId);
             }
         });
     }

@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUser;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.repository.implementation.UserRepository;
@@ -14,13 +14,13 @@ import java.util.Optional;
 public class UserProvider {
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
 
     public Optional<CacheUser> findById(Long userId) {
         if (userId == null) {
             return Optional.empty();
         }
-        CacheUser cached = userSessionRedisDao.findUserProfile(userId);
+        CacheUser cached = userSessionRedisStore.findUserProfile(userId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class UserProvider {
         }
 
         CacheUser cacheUser = toCacheUser(user);
-        userSessionRedisDao.cacheUserProfile(cacheUser);
+        userSessionRedisStore.cacheUserProfile(cacheUser);
         return Optional.of(cacheUser);
     }
 

@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.MessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMessage;
 import com.github.peacockxt.models.Message;
 import com.github.peacockxt.repository.implementation.MessageRepository;
@@ -15,13 +15,13 @@ import java.util.Optional;
 public class MessageProvider {
 
     private final MessageRepository messageRepository;
-    private final MessageRedisDao messageRedisDao;
+    private final MessageRedisStore messageRedisStore;
 
     public Optional<CacheMessage> findById(Long messageId) {
         if (messageId == null) {
             return Optional.empty();
         }
-        CacheMessage cached = messageRedisDao.findMessage(messageId);
+        CacheMessage cached = messageRedisStore.findMessage(messageId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class MessageProvider {
         }
 
         CacheMessage cacheMessage = toCacheMessage(entity);
-        messageRedisDao.cacheMessages(List.of(cacheMessage));
+        messageRedisStore.cacheMessages(List.of(cacheMessage));
         return Optional.of(cacheMessage);
     }
 

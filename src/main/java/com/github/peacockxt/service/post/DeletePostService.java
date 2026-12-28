@@ -3,8 +3,8 @@ package com.github.peacockxt.service.post;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.PostPayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -29,8 +29,8 @@ import java.time.LocalDateTime;
 public class DeletePostService {
 
     private final PostRepository postRepository;
-    private final PostRedisDao postRedisDao;
-    private final CommentRedisDao commentRedisDao;
+    private final PostRedisStore postRedisStore;
+    private final CommentRedisStore commentRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -47,7 +47,7 @@ public class DeletePostService {
         }
 
         boolean isCreator = updaterId.equals(post.getCreateBy());
-        if (!isCreator && !TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!isCreator && !TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("Only the post creator or team admin can delete this post");
         }
 
@@ -60,9 +60,9 @@ public class DeletePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.evictPost(postId);
-                postRedisDao.removePostFromIndex(teamId, postId);
-                commentRedisDao.evictPostCommentIndex(postId);
+                postRedisStore.evictPost(postId);
+                postRedisStore.removePostFromIndex(teamId, postId);
+                commentRedisStore.evictPostCommentIndex(postId);
             }
         });
     }

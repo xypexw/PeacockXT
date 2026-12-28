@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.storage;
 
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.infrastructure.storage.PublicStorageUploader;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.exception.AppException;
@@ -21,7 +21,7 @@ public class AvatarService {
     private static final String AVATAR_KEY_PREFIX = "avatars/";
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
     private final RedisRetryManager redisRetryManager;
     private final PublicStorageUploader publicStorageUploader;
 
@@ -34,7 +34,7 @@ public class AvatarService {
         userRepository.save(user);
 
         executeAfterCommit(() -> {
-            userSessionRedisDao.evictUserProfile(userId);
+            userSessionRedisStore.evictUserProfile(userId);
             deleteOldAvatarObject(oldAvatarUrl, objectName);
         });
     }
@@ -48,7 +48,7 @@ public class AvatarService {
         userRepository.save(user);
 
         executeAfterCommit(() -> {
-            userSessionRedisDao.evictUserProfile(userId);
+            userSessionRedisStore.evictUserProfile(userId);
             deleteOldAvatarObject(oldAvatarUrl, null);
         });
     }

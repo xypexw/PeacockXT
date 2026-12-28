@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.models.Comment;
 import com.github.peacockxt.repository.implementation.CommentRepository;
@@ -14,13 +14,13 @@ import java.util.Optional;
 public class CommentProvider {
 
     private final CommentRepository commentRepository;
-    private final CommentRedisDao commentRedisDao;
+    private final CommentRedisStore commentRedisStore;
 
     public Optional<CacheComment> findById(Long commentId) {
         if (commentId == null) {
             return Optional.empty();
         }
-        CacheComment cached = commentRedisDao.findComment(commentId);
+        CacheComment cached = commentRedisStore.findComment(commentId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class CommentProvider {
         }
 
         CacheComment cacheComment = toCacheComment(comment);
-        commentRedisDao.cacheComment(cacheComment);
+        commentRedisStore.cacheComment(cacheComment);
         return Optional.of(cacheComment);
     }
 

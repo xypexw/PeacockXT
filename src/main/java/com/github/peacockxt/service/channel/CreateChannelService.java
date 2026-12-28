@@ -2,7 +2,7 @@ package com.github.peacockxt.service.channel;
 
 import com.github.peacockxt.dto.event.ChannelPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheChannel;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -27,7 +27,7 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class CreateChannelService {
 
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final ChannelRepository channelRepository;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final TeamRepository teamRepository;
@@ -47,8 +47,8 @@ public class CreateChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.indexTeamChannel(teamId, channel.getChannelId());
-                teamChannelRedisDao.cacheChannel(cacheChannel);
+                teamChannelRedisStore.indexTeamChannel(teamId, channel.getChannelId());
+                teamChannelRedisStore.cacheChannel(cacheChannel);
             }
         });
     }

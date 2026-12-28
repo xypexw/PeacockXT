@@ -3,7 +3,7 @@ package com.github.peacockxt.service.team;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.TeamPayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -32,7 +32,7 @@ import java.util.Locale;
 public class CreateTeamService {
 
     private final TeamRepository teamRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final CreateMembershipService createMembershipService;
     private final AccessGuard accessGuard;
@@ -66,9 +66,9 @@ public class CreateTeamService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.cacheTeam(cacheTeam);
+                teamChannelRedisStore.cacheTeam(cacheTeam);
                 if (isPublic) {
-                    teamChannelRedisDao.evictTeamSearchResult(normalizedName);
+                    teamChannelRedisStore.evictTeamSearchResult(normalizedName);
                 }
             }
         });

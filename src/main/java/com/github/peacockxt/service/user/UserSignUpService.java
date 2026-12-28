@@ -3,7 +3,7 @@ package com.github.peacockxt.service.user;
 import com.github.peacockxt.dto.request.createrequest.RegisterRequest;
 import com.github.peacockxt.dto.response.TokenResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUser;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.constant.UserStatus;
@@ -33,7 +33,7 @@ public class UserSignUpService {
     private static final int REFRESH_TOKEN_EXP = 604_800_000;
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
     private final PasswordEncoder passwordEncoder;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final JwtService jwtService;
@@ -80,10 +80,10 @@ public class UserSignUpService {
 
         CacheUser cacheUser = UserProvider.toCacheUser(user);
         afterCommit(() -> {
-            userSessionRedisDao.cacheUserProfile(cacheUser);
-            userSessionRedisDao.cacheUsernameMapping(normalizedUsername, userId);
-            userSessionRedisDao.saveSessionToken(userId, accessToken);
-            userSessionRedisDao.saveRefreshToken(userId, refreshToken);
+            userSessionRedisStore.cacheUserProfile(cacheUser);
+            userSessionRedisStore.cacheUsernameMapping(normalizedUsername, userId);
+            userSessionRedisStore.saveSessionToken(userId, accessToken);
+            userSessionRedisStore.saveRefreshToken(userId, refreshToken);
         });
 
         return TokenResponse.builder()

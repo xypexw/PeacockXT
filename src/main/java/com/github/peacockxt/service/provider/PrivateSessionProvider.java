@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePrivateSession;
 import com.github.peacockxt.models.PrivateSession;
 import com.github.peacockxt.repository.implementation.PrivateSessionRepository;
@@ -14,13 +14,13 @@ import java.util.*;
 public class PrivateSessionProvider {
 
     private final PrivateSessionRepository privateSessionRepository;
-    private final PrivateSessionRedisDao privateSessionRedisDao;
+    private final PrivateSessionRedisStore privateSessionRedisStore;
 
     public Optional<CachePrivateSession> findById(Long sessionId) {
         if (sessionId == null) {
             return Optional.empty();
         }
-        CachePrivateSession cached = privateSessionRedisDao.findSession(sessionId);
+        CachePrivateSession cached = privateSessionRedisStore.findSession(sessionId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class PrivateSessionProvider {
         }
 
         CachePrivateSession cacheSession = toCachePrivateSession(entity);
-        privateSessionRedisDao.cacheSession(cacheSession);
+        privateSessionRedisStore.cacheSession(cacheSession);
         return Optional.of(cacheSession);
     }
 
@@ -48,12 +48,12 @@ public class PrivateSessionProvider {
             return Collections.emptyMap();
         }
 
-        List<CachePrivateSession> cached = privateSessionRedisDao.findSessions(uniqueIds);
+        List<CachePrivateSession> cached = privateSessionRedisStore.findSessions(uniqueIds);
         Map<Long, CachePrivateSession> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CachePrivateSession s : cached) {
-                if (s != null && s.getId() != null) {
-                    pool.put(s.getId(), s);
+                if (s != null && s.id() != null) {
+                    pool.put(s.id(), s);
                 }
             }
         }
@@ -70,11 +70,11 @@ public class PrivateSessionProvider {
             List<CachePrivateSession> toCache = new ArrayList<>(fromDb.size());
             for (PrivateSession entity : fromDb) {
                 CachePrivateSession cacheSession = toCachePrivateSession(entity);
-                pool.put(cacheSession.getId(), cacheSession);
+                pool.put(cacheSession.id(), cacheSession);
                 toCache.add(cacheSession);
             }
             if (!toCache.isEmpty()) {
-                privateSessionRedisDao.cacheSessions(toCache);
+                privateSessionRedisStore.cacheSessions(toCache);
             }
         }
 

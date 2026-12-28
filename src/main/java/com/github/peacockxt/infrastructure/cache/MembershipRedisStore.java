@@ -19,7 +19,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class MembershipRedisDao {
+public class MembershipRedisStore {
 
     private final RedisTemplate<String, CacheMembership> membershipRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
@@ -97,16 +97,16 @@ public class MembershipRedisDao {
     }
 
     public void cacheMembership(CacheMembership membership) {
-        if (membership == null || membership.getUserId() == null || membership.getTeamId() == null) {
+        if (membership == null || membership.userId() == null || membership.teamId() == null) {
             return;
         }
         redisGuard.safeWrite(
                 () -> membershipRedisTemplate.opsForValue().set(
-                        RedisKey.USER_TEAM_MBS.build(membership.getUserId(), membership.getTeamId()),
+                        RedisKey.USER_TEAM_MBS.build(membership.userId(), membership.teamId()),
                         membership,
                         addJitter(RedisKey.USER_TEAM_MBS.getTtl())
                 ),
-                "cacheMembership: userId=" + membership.getUserId() + ", teamId=" + membership.getTeamId()
+                "cacheMembership: userId=" + membership.userId() + ", teamId=" + membership.teamId()
         );
     }
 
@@ -117,8 +117,8 @@ public class MembershipRedisDao {
         redisGuard.safeWrite(() -> {
             var membershipMap = HashMap.<String, CacheMembership>newHashMap(memberships.size());
             for (CacheMembership m : memberships) {
-                if (m != null && m.getUserId() != null && m.getTeamId() != null) {
-                    membershipMap.put(RedisKey.USER_TEAM_MBS.build(m.getUserId(), m.getTeamId()), m);
+                if (m != null && m.userId() != null && m.teamId() != null) {
+                    membershipMap.put(RedisKey.USER_TEAM_MBS.build(m.userId(), m.teamId()), m);
                 }
             }
             redisBatch.multiSetWithTtl(

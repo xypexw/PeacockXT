@@ -3,8 +3,8 @@ package com.github.peacockxt.service.channel;
 import com.github.peacockxt.dto.event.ChannelPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MessageRedisDao;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -27,8 +27,8 @@ import java.time.LocalDateTime;
 public class DeleteChannelService {
 
     private final ChannelRepository channelRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
-    private final MessageRedisDao messageRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
+    private final MessageRedisStore messageRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -45,7 +45,7 @@ public class DeleteChannelService {
         }
 
         boolean isCreator = userId.equals(channel.getCreateBy());
-        if (!isCreator && !TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!isCreator && !TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("Only channel creator or team admin can delete this channel");
         }
 
@@ -69,9 +69,9 @@ public class DeleteChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.evictChannel(channelId);
-                teamChannelRedisDao.removeChannelFromIndex(teamId, channelId);
-                messageRedisDao.evictChannelMessageIndex(channelId);
+                teamChannelRedisStore.evictChannel(channelId);
+                teamChannelRedisStore.removeChannelFromIndex(teamId, channelId);
+                messageRedisStore.evictChannelMessageIndex(channelId);
             }
         });
     }

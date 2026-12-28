@@ -17,13 +17,13 @@ import java.util.List;
 import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.resolveTtl;
 
 /**
- * Centralized fail-closed Redis DAO for security-sensitive tickets and idempotency logs:
+ * Centralized fail-closed Redis store for security-sensitive tickets and idempotency logs:
  * Team Invite Tickets, WebSocket Handshake Tickets, Storage Upload Tickets, and {@code IK_LOG}.
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class TicketRedisDao {
+public class TicketRedisStore {
 
     private final RedisTemplate<String, CacheInviteTicket> inviteTicketRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
@@ -34,12 +34,12 @@ public class TicketRedisDao {
     // ==========================================
 
     public void saveInviteTicket(CacheInviteTicket ticket, Duration ttl) {
-        if (ticket == null || ticket.getCode() == null || ticket.getCode().isBlank()) {
+        if (ticket == null || ticket.code() == null || ticket.code().isBlank()) {
             return;
         }
         Duration effectiveTtl = resolveTtl(ttl, RedisKey.TEAM_INVITE_TICKET.getTtl());
         inviteTicketRedisTemplate.opsForValue().set(
-                RedisKey.TEAM_INVITE_TICKET.build(ticket.getCode()),
+                RedisKey.TEAM_INVITE_TICKET.build(ticket.code()),
                 ticket,
                 effectiveTtl
         );

@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.membership;
 
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
+import com.github.peacockxt.infrastructure.cache.MembershipRedisStore;
 import com.github.peacockxt.models.Membership;
 import com.github.peacockxt.models.constant.MembershipStatus;
 import com.github.peacockxt.models.constant.TeamRole;
@@ -24,7 +24,7 @@ import java.util.List;
 public class DeleteMembershipService {
 
     private final MembershipRepository membershipRepository;
-    private final MembershipRedisDao membershipRedisDao;
+    private final MembershipRedisStore membershipRedisStore;
     private final AccessGuard accessGuard;
 
     /**
@@ -90,16 +90,16 @@ public class DeleteMembershipService {
         }
 
         afterCommit(() -> {
-            membershipRedisDao.evictMembershipsByTeam(teamId, userIds);
-            membershipRedisDao.removeTeamFromUserIndexes(teamId, userIds);
-            membershipRedisDao.evictTeamMemberIndex(teamId);
+            membershipRedisStore.evictMembershipsByTeam(teamId, userIds);
+            membershipRedisStore.removeTeamFromUserIndexes(teamId, userIds);
+            membershipRedisStore.evictTeamMemberIndex(teamId);
         });
     }
 
     private void evictMembershipFromCache(Long teamId, Long userId) {
-        membershipRedisDao.evictMembership(userId, teamId);
-        membershipRedisDao.removeTeamMemberFromIndex(teamId, userId);
-        membershipRedisDao.removeUserTeamFromIndex(userId, teamId);
+        membershipRedisStore.evictMembership(userId, teamId);
+        membershipRedisStore.removeTeamMemberFromIndex(teamId, userId);
+        membershipRedisStore.removeUserTeamFromIndex(userId, teamId);
     }
 
     private void afterCommit(Runnable task) {

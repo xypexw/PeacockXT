@@ -24,7 +24,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class CommentRedisDao {
+public class CommentRedisStore {
 
     private static final int MAX_INDEX_SIZE = 500;
 
@@ -34,12 +34,12 @@ public class CommentRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cacheCommentAndIndex(Long postId, CacheComment comment) {
-        if (postId == null || comment == null || comment.getCommentId() == null) {
+        if (postId == null || comment == null || comment.commentId() == null) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
-            Long commentId = comment.getCommentId();
+            Long commentId = comment.commentId();
 
             commentRedisTemplate.opsForValue().set(
                     RedisKey.COMMENT_DATA.build(commentId),
@@ -56,7 +56,7 @@ public class CommentRedisDao {
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "cacheCommentAndIndex: postId=" + postId + ", commentId=" + comment.getCommentId());
+        }, "cacheCommentAndIndex: postId=" + postId + ", commentId=" + comment.commentId());
     }
 
     public void cacheComments(List<CacheComment> comments) {
@@ -67,8 +67,8 @@ public class CommentRedisDao {
         redisGuard.safeWrite(() -> {
             var commentMap = HashMap.<String, CacheComment>newHashMap(comments.size());
             for (CacheComment comment : comments) {
-                if (comment != null && comment.getCommentId() != null) {
-                    commentMap.put(RedisKey.COMMENT_DATA.build(comment.getCommentId()), comment);
+                if (comment != null && comment.commentId() != null) {
+                    commentMap.put(RedisKey.COMMENT_DATA.build(comment.commentId()), comment);
                 }
             }
             redisBatch.multiSetWithTtl(
@@ -80,17 +80,17 @@ public class CommentRedisDao {
     }
 
     public void cacheComment(CacheComment comment) {
-        if (comment == null || comment.getCommentId() == null) {
+        if (comment == null || comment.commentId() == null) {
             return;
         }
 
         redisGuard.safeWrite(
                 () -> commentRedisTemplate.opsForValue().set(
-                        RedisKey.COMMENT_DATA.build(comment.getCommentId()),
+                        RedisKey.COMMENT_DATA.build(comment.commentId()),
                         comment,
                         addJitter(RedisKey.COMMENT_DATA.getTtl())
                 ),
-                "cacheComment: commentId=" + comment.getCommentId()
+                "cacheComment: commentId=" + comment.commentId()
         );
     }
 

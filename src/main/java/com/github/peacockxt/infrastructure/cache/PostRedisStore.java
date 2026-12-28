@@ -24,7 +24,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class PostRedisDao {
+public class PostRedisStore {
 
     private static final int MAX_INDEX_SIZE = 500;
 
@@ -34,12 +34,12 @@ public class PostRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cachePostAndIndex(Long teamId, CachePost post) {
-        if (teamId == null || post == null || post.getPostId() == null) {
+        if (teamId == null || post == null || post.postId() == null) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
-            Long postId = post.getPostId();
+            Long postId = post.postId();
 
             postRedisTemplate.opsForValue().set(
                     RedisKey.POST_DATA.build(postId),
@@ -56,7 +56,7 @@ public class PostRedisDao {
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "cachePostAndIndex: teamId=" + teamId + ", postId=" + post.getPostId());
+        }, "cachePostAndIndex: teamId=" + teamId + ", postId=" + post.postId());
     }
 
     public void cachePosts(List<CachePost> posts) {
@@ -67,8 +67,8 @@ public class PostRedisDao {
         redisGuard.safeWrite(() -> {
             var postMap = HashMap.<String, CachePost>newHashMap(posts.size());
             for (CachePost post : posts) {
-                if (post != null && post.getPostId() != null) {
-                    postMap.put(RedisKey.POST_DATA.build(post.getPostId()), post);
+                if (post != null && post.postId() != null) {
+                    postMap.put(RedisKey.POST_DATA.build(post.postId()), post);
                 }
             }
             redisBatch.multiSetWithTtl(

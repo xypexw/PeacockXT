@@ -3,7 +3,7 @@ package com.github.peacockxt.service.comment;
 import com.github.peacockxt.dto.event.CommentPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -25,7 +25,7 @@ public class UpdateCommentService {
 
     private final AccessGuard accessGuard;
     private final CommentRepository commentRepository;
-    private final CommentRedisDao commentRedisDao;
+    private final CommentRedisStore commentRedisStore;
     private final LocalEventDispatcher localEventDispatcher;
 
     @Transactional
@@ -55,7 +55,7 @@ public class UpdateCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.evictComment(commentId);
+                commentRedisStore.evictComment(commentId);
             }
         });
     }

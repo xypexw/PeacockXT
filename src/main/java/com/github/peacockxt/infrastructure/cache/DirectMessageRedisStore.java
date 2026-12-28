@@ -24,7 +24,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class DirectMessageRedisDao {
+public class DirectMessageRedisStore {
 
     private static final int MAX_INDEX_SIZE = 300;
 
@@ -34,12 +34,12 @@ public class DirectMessageRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cacheDirectMessageAndIndex(Long sessionId, CacheDirectMessage message) {
-        if (sessionId == null || message == null || message.getMessageId() == null) {
+        if (sessionId == null || message == null || message.messageId() == null) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
-            Long messageId = message.getMessageId();
+            Long messageId = message.messageId();
 
             dmRedisTemplate.opsForValue().set(
                     RedisKey.DIRECT_MESSAGE_DATA.build(messageId),
@@ -56,7 +56,7 @@ public class DirectMessageRedisDao {
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "cacheDirectMessageAndIndex: sessionId=" + sessionId + ", messageId=" + message.getMessageId());
+        }, "cacheDirectMessageAndIndex: sessionId=" + sessionId + ", messageId=" + message.messageId());
     }
 
     public void cacheSessionMessageIndex(Long sessionId, List<Long> messageIds) {
@@ -88,8 +88,8 @@ public class DirectMessageRedisDao {
         redisGuard.safeWrite(() -> {
             var messageMap = HashMap.<String, CacheDirectMessage>newHashMap(messages.size());
             for (CacheDirectMessage message : messages) {
-                if (message != null && message.getMessageId() != null) {
-                    messageMap.put(RedisKey.DIRECT_MESSAGE_DATA.build(message.getMessageId()), message);
+                if (message != null && message.messageId() != null) {
+                    messageMap.put(RedisKey.DIRECT_MESSAGE_DATA.build(message.messageId()), message);
                 }
             }
 

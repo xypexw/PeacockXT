@@ -3,7 +3,7 @@ package com.github.peacockxt.service.comment;
 import com.github.peacockxt.dto.event.CommentPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -30,7 +30,7 @@ public class CreateCommentService {
 
     private final CommentRepository commentRepository;
     private final PostRepository postRepository;
-    private final CommentRedisDao commentRedisDao;
+    private final CommentRedisStore commentRedisStore;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
     private final CommentProvider commentProvider;
@@ -43,10 +43,10 @@ public class CreateCommentService {
         if (replyToId != null) {
             CacheComment replyTarget = commentProvider.findById(replyToId)
                     .orElseThrow(() -> AppException.notFound("Replied comment not found"));
-            if (!postId.equals(replyTarget.getPostId())) {
+            if (!postId.equals(replyTarget.postId())) {
                 throw AppException.notFound("Cannot reply to a comment from another post");
             }
-            if (EntityStatus.DELETED.matches(replyTarget.getStatus())) {
+            if (EntityStatus.DELETED.matches(replyTarget.status())) {
                 throw AppException.conflict("Cannot reply to a deleted comment");
             }
         }
@@ -60,7 +60,7 @@ public class CreateCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.cacheCommentAndIndex(postId, cacheComment);
+                commentRedisStore.cacheCommentAndIndex(postId, cacheComment);
             }
         });
     }

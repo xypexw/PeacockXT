@@ -1,7 +1,7 @@
 package com.github.peacockxt.filter.rest;
 
 import com.github.peacockxt.annotation.Idempotent;
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +20,7 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     private static final String STATUS_STARTED = "STARTED";
     private static final String REDIS_IK_ATTRIBUTE = "REDIS_IK_KEY";
 
-    private final TicketRedisDao ticketRedisDao;
+    private final TicketRedisStore ticketRedisStore;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
@@ -48,12 +48,12 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
 
         String url = request.getRequestURI();
         String method = request.getMethod();
-        String ikKey = ticketRedisDao.buildIdempotencyKey(userId, method, url, idempotencyKey);
+        String ikKey = ticketRedisStore.buildIdempotencyKey(userId, method, url, idempotencyKey);
 
-        boolean acquired = ticketRedisDao.acquireIdempotencyLock(ikKey, STATUS_STARTED);
+        boolean acquired = ticketRedisStore.acquireIdempotencyLock(ikKey, STATUS_STARTED);
 
         if (!acquired) {
-            String cachedStatus = ticketRedisDao.findIdempotencyStatus(ikKey);
+            String cachedStatus = ticketRedisStore.findIdempotencyStatus(ikKey);
 
             if (STATUS_STARTED.equals(cachedStatus)) {
                 response.setStatus(HttpServletResponse.SC_CONFLICT);
@@ -74,11 +74,11 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         String ikKey = (String) request.getAttribute(REDIS_IK_ATTRIBUTE);
         if (ikKey != null) {
             if (ex != null || response.getStatus() >= 400) {
-                ticketRedisDao.deleteIdempotencyLog(ikKey);
+                ticketRedisStore.deleteIdempotencyLog(ikKey);
                 log.debug("Deleted Idempotency Key [{}] due to request failure", ikKey);
             } else {
                 String finalStatus = String.valueOf(response.getStatus());
-                ticketRedisDao.saveIdempotencyStatus(ikKey, finalStatus);
+                ticketRedisStore.saveIdempotencyStatus(ikKey, finalStatus);
                 log.debug("Persisted Idempotency Key [{}] with status [{}]", ikKey, finalStatus);
             }
         }

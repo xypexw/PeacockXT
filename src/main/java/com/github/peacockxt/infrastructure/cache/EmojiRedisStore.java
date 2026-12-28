@@ -14,7 +14,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitte
 
 @Component
 @RequiredArgsConstructor
-public class EmojiRedisDao {
+public class EmojiRedisStore {
 
     private final RedisTemplate<String, CacheCustomEmoji> customEmojiRedisTemplate;
     private final RedisOperationGuard redisGuard;
@@ -39,8 +39,8 @@ public class EmojiRedisDao {
             String key = RedisKey.TEAM_EMOJIS.build(teamId);
             var emojiMap = HashMap.<String, CacheCustomEmoji>newHashMap(emojis.size());
             for (CacheCustomEmoji emoji : emojis) {
-                if (emoji != null && emoji.getEmojiName() != null) {
-                    emojiMap.put(emoji.getEmojiName(), emoji);
+                if (emoji != null && emoji.emojiName() != null) {
+                    emojiMap.put(emoji.emojiName(), emoji);
                 }
             }
             if (!emojiMap.isEmpty()) {

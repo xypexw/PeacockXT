@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.directmessage;
 
 import com.github.peacockxt.dto.response.DirectMessageResponse;
-import com.github.peacockxt.infrastructure.cache.DirectMessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.DirectMessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheDirectMessage;
 import com.github.peacockxt.models.DirectMessage;
 import com.github.peacockxt.repository.implementation.DirectMessageRepository;
@@ -23,7 +23,7 @@ public class ReadDirectMessageService {
     private static final Pageable PAGEABLE = PageRequest.of(0, DEFAULT_LIMIT);
 
     private final DirectMessageRepository directMessageRepository;
-    private final DirectMessageRedisDao directMessageRedisDao;
+    private final DirectMessageRedisStore directMessageRedisStore;
     private final AccessGuard accessGuard;
 
     public List<DirectMessageResponse> readDirectMessage(Long sessionId, Long cursor, Long userId) {
@@ -39,7 +39,7 @@ public class ReadDirectMessageService {
     }
 
     private List<Long> getDirectMessageIndex(Long sessionId, Long cursorId) {
-        Set<Long> messageIds = directMessageRedisDao.findDirectMessageIdsBefore(sessionId, cursorId, DEFAULT_LIMIT);
+        Set<Long> messageIds = directMessageRedisStore.findDirectMessageIdsBefore(sessionId, cursorId, DEFAULT_LIMIT);
         if (messageIds == null || messageIds.isEmpty()) {
             if (cursorId == null) {
                 Pageable pageableForCacheMiss = PageRequest.of(0, CACHE_LIMIT);
@@ -49,7 +49,7 @@ public class ReadDirectMessageService {
                 if (indexes == null || indexes.isEmpty()) {
                     return Collections.emptyList();
                 }
-                directMessageRedisDao.cacheSessionMessageIndex(sessionId, indexes);
+                directMessageRedisStore.cacheSessionMessageIndex(sessionId, indexes);
                 return indexes.subList(0, Math.min(DEFAULT_LIMIT, indexes.size()));
             } else {
                 List<Long> indexes = directMessageRepository.findMessageIdsBySessionIdBeforeCursor(
@@ -66,12 +66,12 @@ public class ReadDirectMessageService {
             return Collections.emptyList();
         }
 
-        List<CacheDirectMessage> cached = directMessageRedisDao.findDirectMessages(messageIds);
+        List<CacheDirectMessage> cached = directMessageRedisStore.findDirectMessages(messageIds);
         Map<Long, CacheDirectMessage> dmPool = new HashMap<>(messageIds.size());
         if (cached != null) {
             for (CacheDirectMessage dm : cached) {
                 if (dm != null) {
-                    dmPool.put(dm.getMessageId(), dm);
+                    dmPool.put(dm.messageId(), dm);
                 }
             }
         }
@@ -88,11 +88,11 @@ public class ReadDirectMessageService {
             List<CacheDirectMessage> toCache = new ArrayList<>(fromDb.size());
             for (DirectMessage entity : fromDb) {
                 CacheDirectMessage cacheDm = DirectMessageProvider.toCacheDirectMessage(entity);
-                dmPool.put(cacheDm.getMessageId(), cacheDm);
+                dmPool.put(cacheDm.messageId(), cacheDm);
                 toCache.add(cacheDm);
             }
             if (!toCache.isEmpty()) {
-                directMessageRedisDao.cacheDirectMessages(toCache);
+                directMessageRedisStore.cacheDirectMessages(toCache);
             }
         }
 
@@ -109,8 +109,8 @@ public class ReadDirectMessageService {
     Map<Long, CacheDirectMessage> replyMessageMapBuilder(List<CacheDirectMessage> directMessageList) {
         Set<Long> replyIdSet = new LinkedHashSet<>();
         for (CacheDirectMessage directMessage : directMessageList) {
-            if (directMessage != null && directMessage.getReplyToId() != null) {
-                replyIdSet.add(directMessage.getReplyToId());
+            if (directMessage != null && directMessage.replyToId() != null) {
+                replyIdSet.add(directMessage.replyToId());
             }
         }
         if (replyIdSet.isEmpty()) {
@@ -119,7 +119,7 @@ public class ReadDirectMessageService {
         List<CacheDirectMessage> replyMessages = getDirectMessages(new ArrayList<>(replyIdSet));
         Map<Long, CacheDirectMessage> result = new HashMap<>(replyMessages.size());
         for (CacheDirectMessage directMessage : replyMessages) {
-            result.put(directMessage.getMessageId(), directMessage);
+            result.put(directMessage.messageId(), directMessage);
         }
         return result;
     }
@@ -132,21 +132,21 @@ public class ReadDirectMessageService {
             if (directMessage == null) continue;
 
             DirectMessageResponse directMessageResponse = new DirectMessageResponse();
-            directMessageResponse.setMessageId(directMessage.getMessageId().toString());
-            if (directMessage.getSenderId() != null) {
-                directMessageResponse.setSenderId(directMessage.getSenderId().toString());
+            directMessageResponse.setMessageId(directMessage.messageId().toString());
+            if (directMessage.senderId() != null) {
+                directMessageResponse.setSenderId(directMessage.senderId().toString());
             }
-            directMessageResponse.setStatus(directMessage.getStatus());
-            directMessageResponse.setContent(directMessage.getContent());
-            directMessageResponse.setCreateAt(directMessage.getCreateAt());
+            directMessageResponse.setStatus(directMessage.status());
+            directMessageResponse.setContent(directMessage.content());
+            directMessageResponse.setCreateAt(directMessage.createAt());
 
-            if (directMessage.getReplyToId() != null && replyMessages.containsKey(directMessage.getReplyToId())) {
-                CacheDirectMessage replyMessage = replyMessages.get(directMessage.getReplyToId());
-                if (sessionId.equals(replyMessage.getSessionId())) {
-                    directMessageResponse.setReplyToId(directMessage.getReplyToId().toString());
-                    directMessageResponse.setReplyContent(replyMessage.getContent());
-                    if (replyMessage.getSenderId() != null) {
-                        directMessageResponse.setReplierId(replyMessage.getSenderId().toString());
+            if (directMessage.replyToId() != null && replyMessages.containsKey(directMessage.replyToId())) {
+                CacheDirectMessage replyMessage = replyMessages.get(directMessage.replyToId());
+                if (sessionId.equals(replyMessage.sessionId())) {
+                    directMessageResponse.setReplyToId(directMessage.replyToId().toString());
+                    directMessageResponse.setReplyContent(replyMessage.content());
+                    if (replyMessage.senderId() != null) {
+                        directMessageResponse.setReplierId(replyMessage.senderId().toString());
                     }
                 }
             }

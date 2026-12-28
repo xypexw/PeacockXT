@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.post;
 
 import com.github.peacockxt.dto.response.PostResponse;
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePost;
 import com.github.peacockxt.models.Post;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -24,13 +24,13 @@ public class ReadPostService {
     private static final int CACHE_LIMIT = 500;
 
     private final PostRepository postRepository;
-    private final PostRedisDao postRedisDao;
+    private final PostRedisStore postRedisStore;
     private final AccessGuard accessGuard;
 
     public List<PostResponse> getPosts(Long userId, Long teamId, Long cursorPostId) {
         accessGuard.requireTeamMember(userId, teamId);
 
-        Set<Long> cachedPostIds = postRedisDao.findPostIdsBefore(teamId, cursorPostId, LIMIT);
+        Set<Long> cachedPostIds = postRedisStore.findPostIdsBefore(teamId, cursorPostId, LIMIT);
         List<Long> postIdsToFetch = (cachedPostIds != null) ? new ArrayList<>(cachedPostIds) : new ArrayList<>();
 
         if (postIdsToFetch.isEmpty()) {
@@ -41,7 +41,7 @@ public class ReadPostService {
                 if (dbIds == null || dbIds.isEmpty()) {
                     return Collections.emptyList();
                 }
-                postRedisDao.cacheTeamPostIndex(teamId, dbIds);
+                postRedisStore.cacheTeamPostIndex(teamId, dbIds);
                 postIdsToFetch = dbIds.subList(0, Math.min(dbIds.size(), LIMIT));
             } else {
                 List<Long> dbIds = postRepository.findActivePostIdsByTeamIdBeforeCursor(
@@ -58,12 +58,12 @@ public class ReadPostService {
             return Collections.emptyList();
         }
 
-        List<CachePost> cachedPosts = postRedisDao.findPosts(postIdsToFetch);
+        List<CachePost> cachedPosts = postRedisStore.findPosts(postIdsToFetch);
         Map<Long, CachePost> postMap = new HashMap<>(postIdsToFetch.size());
         if (cachedPosts != null) {
             for (CachePost post : cachedPosts) {
                 if (post != null) {
-                    postMap.put(post.getPostId(), post);
+                    postMap.put(post.postId(), post);
                 }
             }
         }
@@ -80,18 +80,18 @@ public class ReadPostService {
             List<CachePost> toCache = new ArrayList<>(missingPostsFromDb.size());
             for (Post entity : missingPostsFromDb) {
                 CachePost cachePost = PostProvider.toCachePost(entity);
-                postMap.put(cachePost.getPostId(), cachePost);
+                postMap.put(cachePost.postId(), cachePost);
                 toCache.add(cachePost);
             }
             if (!toCache.isEmpty()) {
-                postRedisDao.cachePosts(toCache);
+                postRedisStore.cachePosts(toCache);
             }
         }
 
         List<PostResponse> responses = new ArrayList<>();
         for (Long postId : postIdsToFetch) {
             CachePost post = postMap.get(postId);
-            if (post == null || EntityStatus.DELETED.matches(post.getStatus())) {
+            if (post == null || EntityStatus.DELETED.matches(post.status())) {
                 continue;
             }
             responses.add(mapToResponse(post));
@@ -107,13 +107,13 @@ public class ReadPostService {
 
     private PostResponse mapToResponse(CachePost post) {
         return PostResponse.builder()
-                .postId(post.getPostId().toString())
-                .title(post.getTitle())
-                .description(post.getDescription())
-                .status(post.getStatus())
-                .createAt(post.getCreateAt())
-                .updateAt(post.getUpdateAt())
-                .createBy(post.getCreateBy() != null ? post.getCreateBy().toString() : null)
+                .postId(post.postId().toString())
+                .title(post.title())
+                .description(post.description())
+                .status(post.status())
+                .createAt(post.createAt())
+                .updateAt(post.updateAt())
+                .createBy(post.createBy() != null ? post.createBy().toString() : null)
                 .build();
     }
 }

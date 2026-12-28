@@ -3,7 +3,7 @@ package com.github.peacockxt.service.directmessage;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.PrivateMessagePayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.DirectMessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.DirectMessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheDirectMessage;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -29,7 +29,7 @@ import java.time.LocalDateTime;
 public class CreateDirectMessageService {
 
     private final AccessGuard accessGuard;
-    private final DirectMessageRedisDao directMessageRedisDao;
+    private final DirectMessageRedisStore directMessageRedisStore;
     private final DirectMessageRepository directMessageRepository;
     private final PrivateSessionRepository privateSessionRepository;
     private final DirectMessageProvider directMessageProvider;
@@ -43,10 +43,10 @@ public class CreateDirectMessageService {
         if (replyToId != null) {
             CacheDirectMessage replyTarget = directMessageProvider.findById(replyToId)
                     .orElseThrow(() -> AppException.notFound("Replied message not found"));
-            if (!privateSessionId.equals(replyTarget.getSessionId())) {
+            if (!privateSessionId.equals(replyTarget.sessionId())) {
                 throw AppException.notFound("Cannot reply to a message from another session");
             }
-            if (EntityStatus.DELETED.matches(replyTarget.getStatus())) {
+            if (EntityStatus.DELETED.matches(replyTarget.status())) {
                 throw AppException.conflict("Cannot reply to a deleted message");
             }
         }
@@ -60,7 +60,7 @@ public class CreateDirectMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                directMessageRedisDao.cacheDirectMessageAndIndex(privateSessionId, cacheDirectMessage);
+                directMessageRedisStore.cacheDirectMessageAndIndex(privateSessionId, cacheDirectMessage);
             }
         });
     }

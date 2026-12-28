@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePost;
 import com.github.peacockxt.models.Post;
 import com.github.peacockxt.repository.implementation.PostRepository;
@@ -14,13 +14,13 @@ import java.util.*;
 public class PostProvider {
 
     private final PostRepository postRepository;
-    private final PostRedisDao postRedisDao;
+    private final PostRedisStore postRedisStore;
 
     public Optional<CachePost> findById(Long postId) {
         if (postId == null) {
             return Optional.empty();
         }
-        CachePost cached = postRedisDao.findPost(postId);
+        CachePost cached = postRedisStore.findPost(postId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class PostProvider {
         }
 
         CachePost cachePost = toCachePost(post);
-        postRedisDao.cachePosts(List.of(cachePost));
+        postRedisStore.cachePosts(List.of(cachePost));
         return Optional.of(cachePost);
     }
 
@@ -48,12 +48,12 @@ public class PostProvider {
             return Collections.emptyMap();
         }
 
-        List<CachePost> cached = postRedisDao.findPosts(uniqueIds);
+        List<CachePost> cached = postRedisStore.findPosts(uniqueIds);
         Map<Long, CachePost> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CachePost p : cached) {
-                if (p != null && p.getPostId() != null) {
-                    pool.put(p.getPostId(), p);
+                if (p != null && p.postId() != null) {
+                    pool.put(p.postId(), p);
                 }
             }
         }
@@ -70,11 +70,11 @@ public class PostProvider {
             List<CachePost> toCache = new ArrayList<>(fromDb.size());
             for (Post entity : fromDb) {
                 CachePost cachePost = toCachePost(entity);
-                pool.put(cachePost.getPostId(), cachePost);
+                pool.put(cachePost.postId(), cachePost);
                 toCache.add(cachePost);
             }
             if (!toCache.isEmpty()) {
-                postRedisDao.cachePosts(toCache);
+                postRedisStore.cachePosts(toCache);
             }
         }
 

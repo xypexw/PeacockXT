@@ -3,7 +3,7 @@ package com.github.peacockxt.service.event;
 import com.github.peacockxt.dto.event.EventPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.EventRedisDao;
+import com.github.peacockxt.infrastructure.cache.EventRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -27,7 +27,7 @@ public class DeleteEventService {
 
     private final LocalEventDispatcher localEventDispatcher;
     private final EventRepository eventRepository;
-    private final EventRedisDao eventRedisDao;
+    private final EventRedisStore eventRedisStore;
     private final AccessGuard accessGuard;
 
     @Transactional
@@ -43,7 +43,7 @@ public class DeleteEventService {
         }
 
         boolean isCreator = userId.equals(event.getCreateBy());
-        if (!isCreator && !TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!isCreator && !TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("User must be Creator or Team Admin to delete this event");
         }
 
@@ -55,7 +55,7 @@ public class DeleteEventService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                eventRedisDao.evictEventAndIndex(teamId, eventId);
+                eventRedisStore.evictEventAndIndex(teamId, eventId);
             }
         });
     }

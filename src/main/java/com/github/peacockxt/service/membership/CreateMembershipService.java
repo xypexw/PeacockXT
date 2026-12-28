@@ -4,8 +4,8 @@ import com.github.peacockxt.dto.request.createrequest.CreateInviteRequest;
 import com.github.peacockxt.dto.response.InviteTicketResponse;
 import com.github.peacockxt.dto.response.MembershipResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.MembershipRedisStore;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheInviteTicket;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
@@ -48,8 +48,8 @@ public class CreateMembershipService {
     private final MembershipRepository membershipRepository;
     private final TeamRepository teamRepository;
     private final UserRepository userRepository;
-    private final MembershipRedisDao membershipRedisDao;
-    private final TicketRedisDao ticketRedisDao;
+    private final MembershipRedisStore membershipRedisStore;
+    private final TicketRedisStore ticketRedisStore;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
 
@@ -117,7 +117,7 @@ public class CreateMembershipService {
         accessGuard.requireActiveCaller(userId);
         CacheTeam team = accessGuard.requireActiveTeam(teamId);
 
-        MembershipStatus targetStatus = TeamType.PUBLIC.matchesIgnoreCase(team.getType())
+        MembershipStatus targetStatus = TeamType.PUBLIC.matchesIgnoreCase(team.type())
                 ? MembershipStatus.ACTIVE
                 : MembershipStatus.PENDING;
 
@@ -194,7 +194,7 @@ public class CreateMembershipService {
                 .expiresAt(expiresAt)
                 .build();
 
-        ticketRedisDao.saveInviteTicket(ticket, ttl);
+        ticketRedisStore.saveInviteTicket(ticket, ttl);
         return toInviteResponse(ticket, team);
     }
 
@@ -205,11 +205,11 @@ public class CreateMembershipService {
         accessGuard.requireActiveCaller(userId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket ticket = ticketRedisDao.findInviteTicket(trimmedCode);
+        CacheInviteTicket ticket = ticketRedisStore.findInviteTicket(trimmedCode);
         if (ticket == null) {
             throw AppException.notFound("Invite link is invalid or expired");
         }
-        CacheTeam team = accessGuard.requireActiveTeam(ticket.getTeamId());
+        CacheTeam team = accessGuard.requireActiveTeam(ticket.teamId());
         return toInviteResponse(ticket, team);
     }
 
@@ -222,11 +222,11 @@ public class CreateMembershipService {
         accessGuard.requireActiveCaller(userId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket preview = ticketRedisDao.findInviteTicket(trimmedCode);
+        CacheInviteTicket preview = ticketRedisStore.findInviteTicket(trimmedCode);
         if (preview == null) {
             throw AppException.notFound("Invite link is invalid or expired");
         }
-        Long teamId = preview.getTeamId();
+        Long teamId = preview.teamId();
         accessGuard.requireActiveTeam(teamId);
 
         Optional<Membership> existingOpt = membershipRepository.findByUserIdAndTeamId(userId, teamId);
@@ -234,12 +234,12 @@ public class CreateMembershipService {
             throw AppException.conflict("You are already an active member of this team");
         }
 
-        CacheInviteTicket consumed = ticketRedisDao.consumeInviteTicket(trimmedCode);
+        CacheInviteTicket consumed = ticketRedisStore.consumeInviteTicket(trimmedCode);
         if (consumed == null) {
             throw AppException.notFound("Invite link is invalid or expired");
         }
 
-        String resolvedRole = TeamRole.normalizeAssignable(consumed.getRole());
+        String resolvedRole = TeamRole.normalizeAssignable(consumed.role());
         if (resolvedRole == null) {
             resolvedRole = TeamRole.MEMBER.getValue();
         }
@@ -270,11 +270,11 @@ public class CreateMembershipService {
         accessGuard.requireTeamAdmin(adminUserId, teamId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket ticket = ticketRedisDao.findInviteTicket(trimmedCode);
-        if (ticket == null || !teamId.equals(ticket.getTeamId())) {
+        CacheInviteTicket ticket = ticketRedisStore.findInviteTicket(trimmedCode);
+        if (ticket == null || !teamId.equals(ticket.teamId())) {
             throw AppException.notFound("Invite link not found in this team");
         }
-        ticketRedisDao.deleteInviteTicket(trimmedCode);
+        ticketRedisStore.deleteInviteTicket(trimmedCode);
     }
 
     private String requireInviteCode(String code) {
@@ -292,21 +292,21 @@ public class CreateMembershipService {
 
     private InviteTicketResponse toInviteResponse(CacheInviteTicket ticket, CacheTeam team) {
         return InviteTicketResponse.builder()
-                .code(ticket.getCode())
-                .teamId(team.getTeamId())
-                .teamName(team.getName())
-                .teamDescription(team.getDescription())
-                .role(ticket.getRole())
-                .remainingUses(ticket.getRemainingUses())
-                .expiresAt(ticket.getExpiresAt())
+                .code(ticket.code())
+                .teamId(team.teamId())
+                .teamName(team.name())
+                .teamDescription(team.description())
+                .role(ticket.role())
+                .remainingUses(ticket.remainingUses())
+                .expiresAt(ticket.expiresAt())
                 .build();
     }
 
     private void saveMembershipToCache(Long userId, Long teamId, CacheMembership membership, boolean addToActiveSets) {
-        membershipRedisDao.cacheMembership(membership);
+        membershipRedisStore.cacheMembership(membership);
         if (addToActiveSets) {
-            membershipRedisDao.indexTeamMember(teamId, userId);
-            membershipRedisDao.indexUserTeam(userId, teamId);
+            membershipRedisStore.indexTeamMember(teamId, userId);
+            membershipRedisStore.indexUserTeam(userId, teamId);
         }
     }
 
@@ -342,11 +342,11 @@ public class CreateMembershipService {
 
     private MembershipResponse toResponse(CacheMembership m) {
         return MembershipResponse.builder()
-                .membershipId(m.getMembershipId())
-                .userId(m.getUserId())
-                .teamId(m.getTeamId())
-                .role(m.getRole())
-                .status(m.getStatus())
+                .membershipId(m.membershipId())
+                .userId(m.userId())
+                .teamId(m.teamId())
+                .role(m.role())
+                .status(m.status())
                 .build();
     }
 }

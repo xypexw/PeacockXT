@@ -2,7 +2,7 @@ package com.github.peacockxt.service.team;
 
 import com.github.peacockxt.dto.response.TeamResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeamSearchResult;
 import com.github.peacockxt.models.Team;
@@ -28,7 +28,7 @@ public class ReadTeamService {
     private static final int MAX_SEARCH_RESULTS = 20;
 
     private final TeamRepository teamRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final AccessGuard accessGuard;
     private final MembershipProvider membershipProvider;
     private final TeamProvider teamProvider;
@@ -71,12 +71,12 @@ public class ReadTeamService {
             return Collections.emptyList();
         }
 
-        List<CacheTeam> teamsInCache = teamChannelRedisDao.findTeams(uniqueIds);
+        List<CacheTeam> teamsInCache = teamChannelRedisStore.findTeams(uniqueIds);
         Map<Long, CacheTeam> teamMap = new HashMap<>(uniqueIds.size());
         if (teamsInCache != null) {
             for (CacheTeam t : teamsInCache) {
                 if (t != null) {
-                    teamMap.put(t.getTeamId(), t);
+                    teamMap.put(t.teamId(), t);
                 }
             }
         }
@@ -96,11 +96,11 @@ public class ReadTeamService {
                     continue;
                 }
                 CacheTeam cacheTeam = TeamProvider.toCacheTeam(entity);
-                teamMap.put(cacheTeam.getTeamId(), cacheTeam);
+                teamMap.put(cacheTeam.teamId(), cacheTeam);
                 toCache.add(cacheTeam);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.cacheTeams(toCache);
+                teamChannelRedisStore.cacheTeams(toCache);
             }
         }
 
@@ -131,9 +131,9 @@ public class ReadTeamService {
         }
 
         String normalized = trimmed.toLowerCase(Locale.ROOT);
-        CacheTeamSearchResult cached = teamChannelRedisDao.findTeamSearchResult(normalized);
+        CacheTeamSearchResult cached = teamChannelRedisStore.findTeamSearchResult(normalized);
         if (cached != null) {
-            List<Long> cachedIds = cached.getTeamIds();
+            List<Long> cachedIds = cached.teamIds();
             if (cachedIds == null || cachedIds.isEmpty()) {
                 return Collections.emptyList();
             }
@@ -142,10 +142,10 @@ public class ReadTeamService {
             for (Long id : cachedIds) {
                 CacheTeam team = hydrated.get(id);
                 if (team != null
-                        && !EntityStatus.DELETED.matches(team.getStatus())
-                        && TeamType.PUBLIC.matchesIgnoreCase(team.getType())
-                        && team.getName() != null
-                        && normalized.equals(team.getName().trim().toLowerCase(Locale.ROOT))) {
+                        && !EntityStatus.DELETED.matches(team.status())
+                        && TeamType.PUBLIC.matchesIgnoreCase(team.type())
+                        && team.name() != null
+                        && normalized.equals(team.name().trim().toLowerCase(Locale.ROOT))) {
                     validPublicTeams.add(team);
                 }
             }
@@ -167,11 +167,11 @@ public class ReadTeamService {
         for (Team entity : matched) {
             CacheTeam cacheTeam = TeamProvider.toCacheTeam(entity);
             cacheTeams.add(cacheTeam);
-            teamIds.add(cacheTeam.getTeamId());
+            teamIds.add(cacheTeam.teamId());
         }
 
-        teamChannelRedisDao.cacheTeams(cacheTeams);
-        teamChannelRedisDao.cacheTeamSearchResult(
+        teamChannelRedisStore.cacheTeams(cacheTeams);
+        teamChannelRedisStore.cacheTeamSearchResult(
                 normalized,
                 CacheTeamSearchResult.builder().teamIds(teamIds).build()
         );
@@ -181,7 +181,7 @@ public class ReadTeamService {
     List<TeamResponse> responses(List<CacheTeam> teams) {
         List<TeamResponse> responses = new ArrayList<>();
         for (CacheTeam team : teams) {
-            if (team != null && !EntityStatus.DELETED.matches(team.getStatus())) {
+            if (team != null && !EntityStatus.DELETED.matches(team.status())) {
                 responses.add(toResponse(team));
             }
         }
@@ -190,11 +190,11 @@ public class ReadTeamService {
 
     private TeamResponse toResponse(CacheTeam team) {
         return TeamResponse.builder()
-                .teamId(team.getTeamId())
-                .name(team.getName())
-                .description(team.getDescription())
-                .status(team.getStatus())
-                .type(team.getType())
+                .teamId(team.teamId())
+                .name(team.name())
+                .description(team.description())
+                .status(team.status())
+                .type(team.type())
                 .build();
     }
 }

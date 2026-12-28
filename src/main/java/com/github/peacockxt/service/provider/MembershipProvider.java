@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
+import com.github.peacockxt.infrastructure.cache.MembershipRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.models.Membership;
 import com.github.peacockxt.repository.implementation.MembershipRepository;
@@ -14,7 +14,7 @@ import java.util.*;
 public class MembershipProvider {
 
     private final MembershipRepository membershipRepository;
-    private final MembershipRedisDao membershipRedisDao;
+    private final MembershipRedisStore membershipRedisStore;
 
     public Optional<CacheMembership> findById(Long membershipId) {
         if (membershipId == null) {
@@ -25,7 +25,7 @@ public class MembershipProvider {
             return Optional.empty();
         }
         CacheMembership cacheMembership = toCacheMembership(membership);
-        membershipRedisDao.cacheMembership(cacheMembership);
+        membershipRedisStore.cacheMembership(cacheMembership);
         return Optional.of(cacheMembership);
     }
 
@@ -33,7 +33,7 @@ public class MembershipProvider {
         if (userId == null || teamId == null) {
             return Optional.empty();
         }
-        CacheMembership cached = membershipRedisDao.findMembership(userId, teamId);
+        CacheMembership cached = membershipRedisStore.findMembership(userId, teamId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -44,7 +44,7 @@ public class MembershipProvider {
         }
 
         CacheMembership cacheMembership = toCacheMembership(membership);
-        membershipRedisDao.cacheMembership(cacheMembership);
+        membershipRedisStore.cacheMembership(cacheMembership);
         return Optional.of(cacheMembership);
     }
 
@@ -52,13 +52,13 @@ public class MembershipProvider {
         if (userId == null) {
             return Collections.emptySet();
         }
-        Set<Long> cachedIds = membershipRedisDao.findUserTeamIds(userId);
+        Set<Long> cachedIds = membershipRedisStore.findUserTeamIds(userId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return cachedIds;
         }
         List<Long> dbIds = membershipRepository.findActiveTeamIdsByUserId(userId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.replaceUserTeamIndex(userId, dbIds);
+            membershipRedisStore.replaceUserTeamIndex(userId, dbIds);
             return new HashSet<>(dbIds);
         }
         return Collections.emptySet();

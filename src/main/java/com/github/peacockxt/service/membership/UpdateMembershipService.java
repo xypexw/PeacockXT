@@ -2,7 +2,7 @@ package com.github.peacockxt.service.membership;
 
 import com.github.peacockxt.dto.response.MembershipResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
+import com.github.peacockxt.infrastructure.cache.MembershipRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.models.Membership;
 import com.github.peacockxt.models.constant.MembershipStatus;
@@ -25,7 +25,7 @@ import java.time.LocalDateTime;
 public class UpdateMembershipService {
 
     private final MembershipRepository membershipRepository;
-    private final MembershipRedisDao membershipRedisDao;
+    private final MembershipRedisStore membershipRedisStore;
     private final AccessGuard accessGuard;
 
     /**
@@ -56,7 +56,7 @@ public class UpdateMembershipService {
         membershipRepository.save(target);
 
         Long targetUserId = target.getUserId();
-        afterCommit(() -> membershipRedisDao.evictMembership(targetUserId, teamId));
+        afterCommit(() -> membershipRedisStore.evictMembership(targetUserId, teamId));
     }
 
     /**
@@ -83,17 +83,17 @@ public class UpdateMembershipService {
         CacheMembership cacheMembership = MembershipProvider.toCacheMembership(saved);
         Long targetUserId = saved.getUserId();
         afterCommit(() -> {
-            membershipRedisDao.cacheMembership(cacheMembership);
-            membershipRedisDao.indexTeamMember(teamId, targetUserId);
-            membershipRedisDao.indexUserTeam(targetUserId, teamId);
+            membershipRedisStore.cacheMembership(cacheMembership);
+            membershipRedisStore.indexTeamMember(teamId, targetUserId);
+            membershipRedisStore.indexUserTeam(targetUserId, teamId);
         });
 
         return MembershipResponse.builder()
-                .membershipId(cacheMembership.getMembershipId())
-                .userId(cacheMembership.getUserId())
-                .teamId(cacheMembership.getTeamId())
-                .role(cacheMembership.getRole())
-                .status(cacheMembership.getStatus())
+                .membershipId(cacheMembership.membershipId())
+                .userId(cacheMembership.userId())
+                .teamId(cacheMembership.teamId())
+                .role(cacheMembership.role())
+                .status(cacheMembership.status())
                 .build();
     }
 

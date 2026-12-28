@@ -2,7 +2,7 @@ package com.github.peacockxt.service.storage;
 
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.infrastructure.storage.PublicStorageUploader;
@@ -24,7 +24,7 @@ public class PublicStorageService {
     private static final Pattern EMOJI_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private final PublicStorageUploader storageUploader;
-    private final TicketRedisDao ticketRedisDao;
+    private final TicketRedisStore ticketRedisStore;
     private final AccessGuard accessGuard;
     private final CustomEmojiRepository customEmojiRepository;
 
@@ -74,7 +74,7 @@ public class PublicStorageService {
                 .contentType(PublicStorageUploader.ALLOWED_CONTENT_TYPE)
                 .build();
 
-        ticketRedisDao.saveUploadTicket(ticket, RedisKey.UPLOAD_TICKET.getTtl());
+        ticketRedisStore.saveUploadTicket(ticket, RedisKey.UPLOAD_TICKET.getTtl());
         return policyData;
     }
 

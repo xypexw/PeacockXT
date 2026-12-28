@@ -3,7 +3,7 @@ package com.github.peacockxt.service.post;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.PostPayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 public class UpdatePostService {
 
     private final PostRepository postRepository;
-    private final PostRedisDao postRedisDao;
+    private final PostRedisStore postRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -57,7 +57,7 @@ public class UpdatePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.evictPost(postId);
+                postRedisStore.evictPost(postId);
             }
         });
     }

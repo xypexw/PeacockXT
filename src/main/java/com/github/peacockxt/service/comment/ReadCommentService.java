@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.comment;
 
 import com.github.peacockxt.dto.response.CommentResponse;
-import com.github.peacockxt.infrastructure.cache.CommentRedisDao;
+import com.github.peacockxt.infrastructure.cache.CommentRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheComment;
 import com.github.peacockxt.models.Comment;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -23,7 +23,7 @@ public class ReadCommentService {
     private static final int DEFAULT_LIMIT = 50;
 
     private final CommentRepository commentRepository;
-    private final CommentRedisDao commentRedisDao;
+    private final CommentRedisStore commentRedisStore;
     private final AccessGuard accessGuard;
 
     public List<CommentResponse> readComment(Long postId, Long teamId, Long userId, Long cursorId) {
@@ -43,7 +43,7 @@ public class ReadCommentService {
     }
 
     private List<Long> getCommentIds(Long postId, Long cursorId) {
-        Set<Long> cacheCommentIds = commentRedisDao.findCommentIdsBefore(postId, cursorId, DEFAULT_LIMIT);
+        Set<Long> cacheCommentIds = commentRedisStore.findCommentIdsBefore(postId, cursorId, DEFAULT_LIMIT);
         if (cacheCommentIds != null && !cacheCommentIds.isEmpty()) {
             return new ArrayList<>(cacheCommentIds);
         }
@@ -54,7 +54,7 @@ public class ReadCommentService {
             if (commentIds == null || commentIds.isEmpty()) {
                 return Collections.emptyList();
             }
-            commentRedisDao.cacheCommentIndex(postId, commentIds);
+            commentRedisStore.cacheCommentIndex(postId, commentIds);
             return commentIds.subList(0, Math.min(DEFAULT_LIMIT, commentIds.size()));
         } else {
             Pageable pageable = PageRequest.of(0, DEFAULT_LIMIT);
@@ -68,12 +68,12 @@ public class ReadCommentService {
             return Collections.emptyList();
         }
 
-        List<CacheComment> cached = commentRedisDao.findComments(commentIds);
+        List<CacheComment> cached = commentRedisStore.findComments(commentIds);
         Map<Long, CacheComment> commentMap = new HashMap<>(commentIds.size());
         if (cached != null) {
             for (CacheComment c : cached) {
                 if (c != null) {
-                    commentMap.put(c.getCommentId(), c);
+                    commentMap.put(c.commentId(), c);
                 }
             }
         }
@@ -90,11 +90,11 @@ public class ReadCommentService {
             List<CacheComment> toCache = new ArrayList<>(missingComments.size());
             for (Comment entity : missingComments) {
                 CacheComment cacheComment = CommentProvider.toCacheComment(entity);
-                commentMap.put(cacheComment.getCommentId(), cacheComment);
+                commentMap.put(cacheComment.commentId(), cacheComment);
                 toCache.add(cacheComment);
             }
             if (!toCache.isEmpty()) {
-                commentRedisDao.cacheComments(toCache);
+                commentRedisStore.cacheComments(toCache);
             }
         }
 
@@ -113,7 +113,7 @@ public class ReadCommentService {
         Set<Long> seenIds = new HashSet<>();
         for (CacheComment comment : comments) {
             if (comment != null) {
-                Long replyToId = comment.getReplyToId();
+                Long replyToId = comment.replyToId();
                 if (replyToId != null && seenIds.add(replyToId)) {
                     replyToIds.add(replyToId);
                 }
@@ -125,7 +125,7 @@ public class ReadCommentService {
     private Map<Long, CacheComment> commentMapConverter(List<CacheComment> comments) {
         Map<Long, CacheComment> commentMap = new HashMap<>(comments.size());
         for (CacheComment comment : comments) {
-            commentMap.put(comment.getCommentId(), comment);
+            commentMap.put(comment.commentId(), comment);
         }
         return commentMap;
     }
@@ -135,24 +135,24 @@ public class ReadCommentService {
                                                              Map<Long, CacheComment> replyMap) {
         List<CommentResponse> commentResponseList = new ArrayList<>();
         for (CacheComment comment : comments) {
-            if (comment == null || EntityStatus.DELETED.matches(comment.getStatus())) continue;
+            if (comment == null || EntityStatus.DELETED.matches(comment.status())) continue;
             CommentResponse response = new CommentResponse();
-            response.setCommentId(comment.getCommentId().toString());
-            response.setContent(comment.getContent());
-            response.setStatus(comment.getStatus());
-            response.setCreatedAt(comment.getCreateAt());
+            response.setCommentId(comment.commentId().toString());
+            response.setContent(comment.content());
+            response.setStatus(comment.status());
+            response.setCreatedAt(comment.createAt());
 
-            if (comment.getCreateBy() != null) {
-                response.setSenderId(comment.getCreateBy().toString());
+            if (comment.createBy() != null) {
+                response.setSenderId(comment.createBy().toString());
             }
 
-            if (comment.getReplyToId() != null && replyMap.containsKey(comment.getReplyToId())) {
-                CacheComment replyComment = replyMap.get(comment.getReplyToId());
-                if (postId.equals(replyComment.getPostId())) {
-                    response.setReplyToId(replyComment.getCommentId().toString());
-                    response.setReplyContent(replyComment.getContent());
-                    if (replyComment.getCreateBy() != null) {
-                        response.setReplierId(replyComment.getCreateBy().toString());
+            if (comment.replyToId() != null && replyMap.containsKey(comment.replyToId())) {
+                CacheComment replyComment = replyMap.get(comment.replyToId());
+                if (postId.equals(replyComment.postId())) {
+                    response.setReplyToId(replyComment.commentId().toString());
+                    response.setReplyContent(replyComment.content());
+                    if (replyComment.createBy() != null) {
+                        response.setReplierId(replyComment.createBy().toString());
                     }
                 }
             }

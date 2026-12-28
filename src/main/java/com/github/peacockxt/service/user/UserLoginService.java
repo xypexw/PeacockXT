@@ -3,7 +3,7 @@ package com.github.peacockxt.service.user;
 import com.github.peacockxt.dto.request.LoginRequest;
 import com.github.peacockxt.dto.response.TokenResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUser;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.constant.UserStatus;
@@ -28,7 +28,7 @@ public class UserLoginService {
     private static final int REFRESH_TOKEN_EXP = 604_800_000;
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
@@ -59,12 +59,12 @@ public class UserLoginService {
         String refreshToken = jwtService.generateRefreshToken(user.getUserId(), REFRESH_TOKEN_EXP);
 
         CacheUser cacheUser = UserProvider.toCacheUser(user);
-        userSessionRedisDao.cacheUserProfile(cacheUser);
+        userSessionRedisStore.cacheUserProfile(cacheUser);
         if (user.getUserName() != null && !user.getUserName().isBlank()) {
-            userSessionRedisDao.cacheUsernameMapping(user.getUserName().trim().toLowerCase(Locale.ROOT), user.getUserId());
+            userSessionRedisStore.cacheUsernameMapping(user.getUserName().trim().toLowerCase(Locale.ROOT), user.getUserId());
         }
-        userSessionRedisDao.saveSessionToken(user.getUserId(), accessToken);
-        userSessionRedisDao.saveRefreshToken(user.getUserId(), refreshToken);
+        userSessionRedisStore.saveSessionToken(user.getUserId(), accessToken);
+        userSessionRedisStore.saveRefreshToken(user.getUserId(), refreshToken);
 
         return TokenResponse.builder()
                 .accessToken(accessToken)
@@ -77,7 +77,7 @@ public class UserLoginService {
             throw AppException.forbidden("Refresh token is invalid or expired");
         }
 
-        String userIdStr = userSessionRedisDao.findUserIdByRefreshToken(refreshToken);
+        String userIdStr = userSessionRedisStore.findUserIdByRefreshToken(refreshToken);
         if (userIdStr == null) {
             throw AppException.forbidden("Refresh token is invalid or expired");
         }
@@ -91,7 +91,7 @@ public class UserLoginService {
         }
 
         String newAccessToken = jwtService.generateAccessToken(user.getUserId(), user.getUserName(), user.getSystemRole(), ACCESS_TOKEN_EXP);
-        userSessionRedisDao.saveSessionToken(userId, newAccessToken);
+        userSessionRedisStore.saveSessionToken(userId, newAccessToken);
 
         return TokenResponse.builder()
                 .accessToken(newAccessToken)

@@ -1,24 +1,19 @@
 package com.github.peacockxt.infrastructure.cache.models;
 
-import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 
-@Data
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class CacheTeam {
-    private Long teamId;
-    private String name;
-    private String description;
-    private String status;
-    private String type;
-    private LocalDateTime createAt;
-    private LocalDateTime updateAt;
-    private Long createBy;
-    private Long updateBy;
+public record CacheTeam(
+        Long teamId,
+        String name,
+        String description,
+        String status,
+        String type,
+        LocalDateTime createAt,
+        LocalDateTime updateAt,
+        Long createBy,
+        Long updateBy
+) {
 }

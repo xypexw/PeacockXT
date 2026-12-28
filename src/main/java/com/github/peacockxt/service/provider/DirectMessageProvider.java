@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.DirectMessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.DirectMessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheDirectMessage;
 import com.github.peacockxt.models.DirectMessage;
 import com.github.peacockxt.repository.implementation.DirectMessageRepository;
@@ -15,13 +15,13 @@ import java.util.Optional;
 public class DirectMessageProvider {
 
     private final DirectMessageRepository directMessageRepository;
-    private final DirectMessageRedisDao directMessageRedisDao;
+    private final DirectMessageRedisStore directMessageRedisStore;
 
     public Optional<CacheDirectMessage> findById(Long messageId) {
         if (messageId == null) {
             return Optional.empty();
         }
-        CacheDirectMessage cached = directMessageRedisDao.findDirectMessage(messageId);
+        CacheDirectMessage cached = directMessageRedisStore.findDirectMessage(messageId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class DirectMessageProvider {
         }
 
         CacheDirectMessage cacheDm = toCacheDirectMessage(entity);
-        directMessageRedisDao.cacheDirectMessages(List.of(cacheDm));
+        directMessageRedisStore.cacheDirectMessages(List.of(cacheDm));
         return Optional.of(cacheDm);
     }
 

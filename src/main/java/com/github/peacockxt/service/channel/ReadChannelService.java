@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.channel;
 
 import com.github.peacockxt.dto.response.ChannelResponse;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheChannel;
 import com.github.peacockxt.models.Channel;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -23,7 +23,7 @@ public class ReadChannelService {
     private static final int PAGE_LIMIT = 40;
 
     private final ChannelRepository channelRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final AccessGuard accessGuard;
 
     public List<ChannelResponse> readChannels(Long teamId, Long userId, Long cursorId) {
@@ -38,7 +38,7 @@ public class ReadChannelService {
     }
 
     List<Long> getChannelIds(Long teamId, Long cursorId) {
-        Set<Long> cachedChannelIds = teamChannelRedisDao.findChannelIdsBefore(teamId, cursorId, PAGE_LIMIT);
+        Set<Long> cachedChannelIds = teamChannelRedisStore.findChannelIdsBefore(teamId, cursorId, PAGE_LIMIT);
         if (cachedChannelIds != null && !cachedChannelIds.isEmpty()) {
             return new ArrayList<>(cachedChannelIds);
         }
@@ -49,7 +49,7 @@ public class ReadChannelService {
             if (idList == null || idList.isEmpty()) {
                 return Collections.emptyList();
             }
-            teamChannelRedisDao.cacheTeamChannelIndex(teamId, idList);
+            teamChannelRedisStore.cacheTeamChannelIndex(teamId, idList);
             return idList.subList(0, Math.min(idList.size(), PAGE_LIMIT));
         } else {
             Pageable pageable = PageRequest.of(0, PAGE_LIMIT);
@@ -63,12 +63,12 @@ public class ReadChannelService {
             return Collections.emptyList();
         }
 
-        List<CacheChannel> cached = teamChannelRedisDao.findChannels(channelIds);
+        List<CacheChannel> cached = teamChannelRedisStore.findChannels(channelIds);
         Map<Long, CacheChannel> channelPool = new HashMap<>(channelIds.size());
         if (cached != null) {
             for (CacheChannel c : cached) {
                 if (c != null) {
-                    channelPool.put(c.getChannelId(), c);
+                    channelPool.put(c.channelId(), c);
                 }
             }
         }
@@ -85,11 +85,11 @@ public class ReadChannelService {
             List<CacheChannel> toCache = new ArrayList<>(channelInDb.size());
             for (Channel entity : channelInDb) {
                 CacheChannel cacheChannel = ChannelProvider.toCacheChannel(entity);
-                channelPool.put(cacheChannel.getChannelId(), cacheChannel);
+                channelPool.put(cacheChannel.channelId(), cacheChannel);
                 toCache.add(cacheChannel);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.cacheChannels(toCache);
+                teamChannelRedisStore.cacheChannels(toCache);
             }
         }
 
@@ -106,13 +106,13 @@ public class ReadChannelService {
     List<ChannelResponse> channelResponsesListBuilder(List<CacheChannel> channels) {
         List<ChannelResponse> result = new ArrayList<>();
         for (CacheChannel channel : channels) {
-            if (channel != null && !EntityStatus.DELETED.matches(channel.getStatus())) {
+            if (channel != null && !EntityStatus.DELETED.matches(channel.status())) {
                 ChannelResponse channelResponse = new ChannelResponse();
-                channelResponse.setChannelId(channel.getChannelId().toString());
-                channelResponse.setName(channel.getName());
-                channelResponse.setCreateBy(channel.getCreateBy());
-                channelResponse.setDescription(channel.getDescription());
-                channelResponse.setStatus(channel.getStatus());
+                channelResponse.setChannelId(channel.channelId().toString());
+                channelResponse.setName(channel.name());
+                channelResponse.setCreateBy(channel.createBy());
+                channelResponse.setDescription(channel.description());
+                channelResponse.setStatus(channel.status());
                 result.add(channelResponse);
             }
         }

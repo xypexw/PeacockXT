@@ -2,7 +2,7 @@ package com.github.peacockxt.service.user;
 
 import com.github.peacockxt.dto.response.UserResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUser;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.constant.UserStatus;
@@ -29,7 +29,7 @@ public class ReadUserService {
     private static final int MAX_BULK_USERS = 100;
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
     private final AccessGuard accessGuard;
 
     public UserResponse getUserById(Long requesterId, Long targetUserId) {
@@ -74,7 +74,7 @@ public class ReadUserService {
         }
 
         String normalized = username.trim().toLowerCase(Locale.ROOT);
-        Long cachedUserId = userSessionRedisDao.findUserIdByUsername(normalized);
+        Long cachedUserId = userSessionRedisStore.findUserIdByUsername(normalized);
         if (cachedUserId != null) {
             return getUserById(requesterId, cachedUserId);
         }
@@ -85,19 +85,19 @@ public class ReadUserService {
         }
 
         CacheUser cacheUser = UserProvider.toCacheUser(entity);
-        userSessionRedisDao.cacheUsernameMapping(normalized, cacheUser.getUserId());
-        userSessionRedisDao.cacheUserProfile(cacheUser);
+        userSessionRedisStore.cacheUsernameMapping(normalized, cacheUser.userId());
+        userSessionRedisStore.cacheUserProfile(cacheUser);
 
         return toResponse(cacheUser, requesterId);
     }
 
     private List<UserResponse> loadAndMapUsers(Long requesterId, List<Long> uniqueIds) {
-        List<CacheUser> cachedUsers = userSessionRedisDao.findUserProfiles(uniqueIds);
+        List<CacheUser> cachedUsers = userSessionRedisStore.findUserProfiles(uniqueIds);
         Map<Long, CacheUser> userMap = new HashMap<>(uniqueIds.size());
         if (cachedUsers != null) {
             for (CacheUser cached : cachedUsers) {
-                if (cached != null && cached.getUserId() != null && !isDeleted(cached.getStatus())) {
-                    userMap.put(cached.getUserId(), cached);
+                if (cached != null && cached.userId() != null && !isDeleted(cached.status())) {
+                    userMap.put(cached.userId(), cached);
                 }
             }
         }
@@ -117,11 +117,11 @@ public class ReadUserService {
                     continue;
                 }
                 CacheUser cacheUser = UserProvider.toCacheUser(entity);
-                userMap.put(cacheUser.getUserId(), cacheUser);
+                userMap.put(cacheUser.userId(), cacheUser);
                 toCache.add(cacheUser);
             }
             if (!toCache.isEmpty()) {
-                userSessionRedisDao.cacheUserProfiles(toCache);
+                userSessionRedisStore.cacheUserProfiles(toCache);
             }
         }
 
@@ -144,18 +144,18 @@ public class ReadUserService {
     }
 
     private UserResponse toResponse(CacheUser user, Long requesterId) {
-        boolean isSelf = requesterId.equals(user.getUserId());
+        boolean isSelf = requesterId.equals(user.userId());
         return UserResponse.builder()
-                .userId(user.getUserId())
-                .userName(user.getUserName())
-                .firstName(user.getFirstName())
-                .lastName(user.getLastName())
-                .fullName(buildFullName(user.getFirstName(), user.getLastName()))
-                .email(isSelf ? user.getEmail() : null)
-                .status(user.getStatus())
-                .avatarUrl(user.getAvatarUrl())
-                .bio(user.getBio())
-                .createAt(user.getCreateAt())
+                .userId(user.userId())
+                .userName(user.userName())
+                .firstName(user.firstName())
+                .lastName(user.lastName())
+                .fullName(buildFullName(user.firstName(), user.lastName()))
+                .email(isSelf ? user.email() : null)
+                .status(user.status())
+                .avatarUrl(user.avatarUrl())
+                .bio(user.bio())
+                .createAt(user.createAt())
                 .build();
     }
 

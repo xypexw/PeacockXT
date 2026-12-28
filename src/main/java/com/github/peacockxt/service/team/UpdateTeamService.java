@@ -3,7 +3,7 @@ package com.github.peacockxt.service.team;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.TeamPayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -30,7 +30,7 @@ import java.util.Locale;
 public class UpdateTeamService {
 
     private final TeamRepository teamRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -86,12 +86,12 @@ public class UpdateTeamService {
         CacheTeam cacheTeam = TeamProvider.toCacheTeam(team);
         String newNormalizedName = team.getName() != null ? team.getName().trim().toLowerCase(Locale.ROOT) : null;
         Runnable syncCaches = () -> {
-            teamChannelRedisDao.cacheTeam(cacheTeam);
+            teamChannelRedisStore.cacheTeam(cacheTeam);
             if (oldNormalizedName != null && !oldNormalizedName.isBlank()) {
-                teamChannelRedisDao.evictTeamSearchResult(oldNormalizedName);
+                teamChannelRedisStore.evictTeamSearchResult(oldNormalizedName);
             }
             if (newNormalizedName != null && !newNormalizedName.isBlank() && !newNormalizedName.equals(oldNormalizedName)) {
-                teamChannelRedisDao.evictTeamSearchResult(newNormalizedName);
+                teamChannelRedisStore.evictTeamSearchResult(newNormalizedName);
             }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {

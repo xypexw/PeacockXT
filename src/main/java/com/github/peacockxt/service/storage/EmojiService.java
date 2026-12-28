@@ -4,7 +4,7 @@ import com.github.peacockxt.dto.event.EmojiPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.response.EmojiResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.EmojiRedisDao;
+import com.github.peacockxt.infrastructure.cache.EmojiRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheCustomEmoji;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -33,7 +33,7 @@ import java.util.Map;
 @Slf4j
 public class EmojiService {
 
-    private final EmojiRedisDao emojiRedisDao;
+    private final EmojiRedisStore emojiRedisStore;
     private final CustomEmojiRepository customEmojiRepository;
     private final TeamRepository teamRepository;
     private final LocalEventDispatcher localEventDispatcher;
@@ -73,7 +73,7 @@ public class EmojiService {
                 .destination(WebsocketDestination.TEAM.getDestination(teamId))
                 .build());
 
-        executeAfterCommit(() -> emojiRedisDao.evictTeamEmojis(teamId));
+        executeAfterCommit(() -> emojiRedisStore.evictTeamEmojis(teamId));
     }
 
     @Transactional
@@ -99,7 +99,7 @@ public class EmojiService {
                 .build());
 
         executeAfterCommit(() -> {
-            emojiRedisDao.evictEmoji(teamId, emojiName);
+            emojiRedisStore.evictEmoji(teamId, emojiName);
             if (oldImageUrl != null && oldImageUrl.startsWith("emojis/")) {
                 publicStorageUploader.deleteObject(oldImageUrl);
             }
@@ -109,7 +109,7 @@ public class EmojiService {
     public List<EmojiResponse> getAllCustomEmojisOfTeam(Long teamId, Long userId) {
         accessGuard.requireTeamMember(userId, teamId);
 
-        Map<String, CacheCustomEmoji> map = emojiRedisDao.findTeamEmojis(teamId);
+        Map<String, CacheCustomEmoji> map = emojiRedisStore.findTeamEmojis(teamId);
         if (map != null && !map.isEmpty()) {
             List<CacheCustomEmoji> emojis = new ArrayList<>(map.values());
             return emojiResponsesBuilder(emojis);
@@ -121,7 +121,7 @@ public class EmojiService {
             cacheEmojis.add(toCacheEmoji(entity));
         }
         if (!cacheEmojis.isEmpty()) {
-            emojiRedisDao.cacheTeamEmojis(teamId, cacheEmojis);
+            emojiRedisStore.cacheTeamEmojis(teamId, cacheEmojis);
         }
         return emojiResponsesBuilder(cacheEmojis);
     }
@@ -147,12 +147,12 @@ public class EmojiService {
     List<EmojiResponse> emojiResponsesBuilder(List<CacheCustomEmoji> customEmojiList) {
         List<EmojiResponse> emojiResponses = new ArrayList<>();
         for (CacheCustomEmoji customEmoji : customEmojiList) {
-            if (customEmoji == null || EntityStatus.DELETED.matches(customEmoji.getStatus())) {
+            if (customEmoji == null || EntityStatus.DELETED.matches(customEmoji.status())) {
                 continue;
             }
             EmojiResponse emojiResponse = new EmojiResponse();
-            emojiResponse.setEmojiName(customEmoji.getEmojiName());
-            emojiResponse.setObjectName(customEmoji.getImageUrl());
+            emojiResponse.setEmojiName(customEmoji.emojiName());
+            emojiResponse.setObjectName(customEmoji.imageUrl());
             emojiResponses.add(emojiResponse);
         }
         return emojiResponses;

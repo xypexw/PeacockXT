@@ -3,7 +3,7 @@ package com.github.peacockxt.service.channel;
 import com.github.peacockxt.dto.event.ChannelPayload;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 public class UpdateChannelService {
 
     private final ChannelRepository channelRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -43,7 +43,7 @@ public class UpdateChannelService {
         }
 
         boolean isCreator = userId.equals(channel.getCreateBy());
-        if (!isCreator && !TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!isCreator && !TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("Only channel creator or team admin can update this channel");
         }
 
@@ -60,7 +60,7 @@ public class UpdateChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.evictChannel(channelId);
+                teamChannelRedisStore.evictChannel(channelId);
             }
         });
     }

@@ -3,7 +3,7 @@ package com.github.peacockxt.service.message;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.MessagePayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -29,7 +29,7 @@ public class DeleteMessageService {
     private static final String DELETED_CONTENT = "Message has been deleted";
 
     private final MessageRepository messageRepository;
-    private final MessageRedisDao messageRedisDao;
+    private final MessageRedisStore messageRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -60,7 +60,7 @@ public class DeleteMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                messageRedisDao.evictMessage(message.getMessageId());
+                messageRedisStore.evictMessage(message.getMessageId());
             }
         });
     }

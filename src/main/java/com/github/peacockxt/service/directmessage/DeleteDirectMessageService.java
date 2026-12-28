@@ -3,7 +3,7 @@ package com.github.peacockxt.service.directmessage;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.PrivateMessagePayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.DirectMessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.DirectMessageRedisStore;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -26,7 +26,7 @@ public class DeleteDirectMessageService {
     private static final String DELETED_CONTENT = "Message have been deleted";
 
     private final DirectMessageRepository directMessageRepository;
-    private final DirectMessageRedisDao directMessageRedisDao;
+    private final DirectMessageRedisStore directMessageRedisStore;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
 
@@ -56,7 +56,7 @@ public class DeleteDirectMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                directMessageRedisDao.evictDirectMessage(directMessageId);
+                directMessageRedisStore.evictDirectMessage(directMessageId);
             }
         });
     }

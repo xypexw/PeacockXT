@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.event;
 
 import com.github.peacockxt.dto.response.EventResponse;
-import com.github.peacockxt.infrastructure.cache.EventRedisDao;
+import com.github.peacockxt.infrastructure.cache.EventRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheEvent;
 import com.github.peacockxt.models.Event;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -21,7 +21,7 @@ import java.util.*;
 public class ReadEventService {
 
     private final EventRepository eventRepository;
-    private final EventRedisDao eventRedisDao;
+    private final EventRedisStore eventRedisStore;
     private final AccessGuard accessGuard;
 
     private static final int PAGE_SIZE = 20;
@@ -40,7 +40,7 @@ public class ReadEventService {
 
         List<EventResponse> responses = new ArrayList<>(result.size());
         for (CacheEvent event : result) {
-            if (event == null || EntityStatus.DELETED.matches(event.getStatus())) {
+            if (event == null || EntityStatus.DELETED.matches(event.status())) {
                 continue;
             }
             responses.add(mapToResponse(event));
@@ -54,12 +54,12 @@ public class ReadEventService {
             return Collections.emptyList();
         }
 
-        List<CacheEvent> cached = eventRedisDao.findEvents(eventIds);
+        List<CacheEvent> cached = eventRedisStore.findEvents(eventIds);
         Map<Long, CacheEvent> eventPool = new HashMap<>(eventIds.size());
         if (cached != null) {
             for (CacheEvent e : cached) {
                 if (e != null) {
-                    eventPool.put(e.getEventId(), e);
+                    eventPool.put(e.eventId(), e);
                 }
             }
         }
@@ -76,18 +76,18 @@ public class ReadEventService {
             List<CacheEvent> toCache = new ArrayList<>(missingEvents.size());
             for (Event entity : missingEvents) {
                 CacheEvent cacheEvent = toCacheEvent(entity);
-                eventPool.put(cacheEvent.getEventId(), cacheEvent);
+                eventPool.put(cacheEvent.eventId(), cacheEvent);
                 toCache.add(cacheEvent);
             }
             if (!toCache.isEmpty()) {
-                eventRedisDao.cacheEvents(toCache);
+                eventRedisStore.cacheEvents(toCache);
             }
         }
 
         List<CacheEvent> result = new ArrayList<>(eventIds.size());
         for (Long id : eventIds) {
             CacheEvent event = eventPool.get(id);
-            if (event != null && !EntityStatus.DELETED.matches(event.getStatus())) {
+            if (event != null && !EntityStatus.DELETED.matches(event.status())) {
                 result.add(event);
             }
         }
@@ -95,7 +95,7 @@ public class ReadEventService {
     }
 
     private List<Long> getEventIds(Long teamId, Long cursorId) {
-        Set<Long> cachedSet = eventRedisDao.findEventIdsBefore(teamId, cursorId, PAGE_SIZE);
+        Set<Long> cachedSet = eventRedisStore.findEventIdsBefore(teamId, cursorId, PAGE_SIZE);
         if (cachedSet != null && !cachedSet.isEmpty()) {
             return new ArrayList<>(cachedSet);
         }
@@ -106,7 +106,7 @@ public class ReadEventService {
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
-            eventRedisDao.cacheTeamEventIndex(teamId, indexes);
+            eventRedisStore.cacheTeamEventIndex(teamId, indexes);
             return indexes.subList(0, Math.min(indexes.size(), PAGE_SIZE));
         } else {
             List<Long> indexes = eventRepository.findActiveEventIdsByTeamIdBeforeCursor(teamId, cursorId, PAGE_REQUEST);
@@ -116,14 +116,14 @@ public class ReadEventService {
 
     private EventResponse mapToResponse(CacheEvent event) {
         return EventResponse.builder()
-                .eventId(event.getEventId())
-                .title(event.getTitle())
-                .content(event.getContent())
-                .status(event.getStatus())
-                .startTime(event.getStartTime())
-                .endTime(event.getEndTime())
-                .createAt(event.getCreateAt())
-                .createBy(event.getCreateBy())
+                .eventId(event.eventId())
+                .title(event.title())
+                .content(event.content())
+                .status(event.status())
+                .startTime(event.startTime())
+                .endTime(event.endTime())
+                .createAt(event.createAt())
+                .createBy(event.createBy())
                 .build();
     }
 

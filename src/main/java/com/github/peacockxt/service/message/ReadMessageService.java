@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.message;
 
 import com.github.peacockxt.dto.response.MessageResponse;
-import com.github.peacockxt.infrastructure.cache.MessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMessage;
 import com.github.peacockxt.models.Message;
 import com.github.peacockxt.repository.implementation.MessageRepository;
@@ -21,7 +21,7 @@ import java.util.*;
 public class ReadMessageService {
 
     private final MessageRepository messageRepository;
-    private final MessageRedisDao messageRedisDao;
+    private final MessageRedisStore messageRedisStore;
     private final AccessGuard accessGuard;
 
     private static final int LIMIT_INDEX_CACHE_MISS = 300;
@@ -43,7 +43,7 @@ public class ReadMessageService {
     }
 
     private List<Long> getMessageIndex(Long channelId, Long cursorId) {
-        Set<Long> messageIds = messageRedisDao.findMessageIdsBefore(channelId, cursorId, LIMIT_PAGE_SIZE);
+        Set<Long> messageIds = messageRedisStore.findMessageIdsBefore(channelId, cursorId, LIMIT_PAGE_SIZE);
         if (messageIds != null && !messageIds.isEmpty()) {
             return new ArrayList<>(messageIds);
         }
@@ -53,7 +53,7 @@ public class ReadMessageService {
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
-            messageRedisDao.cacheChannelMessageIndex(channelId, indexes);
+            messageRedisStore.cacheChannelMessageIndex(channelId, indexes);
             return indexes.subList(0, Math.min(LIMIT_PAGE_SIZE, indexes.size()));
         } else {
             List<Long> indexes = messageRepository.findMessageIdsByChannelIdBeforeCursor(channelId, cursorId, LIMIT_PAGE_PROVIDER);
@@ -66,12 +66,12 @@ public class ReadMessageService {
             return Collections.emptyList();
         }
 
-        List<CacheMessage> cached = messageRedisDao.findMessages(messageIds);
+        List<CacheMessage> cached = messageRedisStore.findMessages(messageIds);
         Map<Long, CacheMessage> messagePool = new HashMap<>(messageIds.size());
         if (cached != null) {
             for (CacheMessage m : cached) {
-                if (m != null && Objects.equals(channelId, m.getChannelId())) {
-                    messagePool.put(m.getMessageId(), m);
+                if (m != null && Objects.equals(channelId, m.channelId())) {
+                    messagePool.put(m.messageId(), m);
                 }
             }
         }
@@ -88,11 +88,11 @@ public class ReadMessageService {
             List<CacheMessage> toCache = new ArrayList<>(fromDb.size());
             for (Message entity : fromDb) {
                 CacheMessage cacheMessage = MessageProvider.toCacheMessage(entity);
-                messagePool.put(cacheMessage.getMessageId(), cacheMessage);
+                messagePool.put(cacheMessage.messageId(), cacheMessage);
                 toCache.add(cacheMessage);
             }
             if (!toCache.isEmpty()) {
-                messageRedisDao.cacheMessages(toCache);
+                messageRedisStore.cacheMessages(toCache);
             }
         }
 
@@ -109,8 +109,8 @@ public class ReadMessageService {
     private Map<Long, CacheMessage> findReplyMessage(Long channelId, List<CacheMessage> messages) {
         Set<Long> replyIdsSet = new LinkedHashSet<>();
         for (CacheMessage message : messages) {
-            if (message != null && message.getReplyToId() != null) {
-                replyIdsSet.add(message.getReplyToId());
+            if (message != null && message.replyToId() != null) {
+                replyIdsSet.add(message.replyToId());
             }
         }
 
@@ -119,7 +119,7 @@ public class ReadMessageService {
         List<CacheMessage> replyMessages = getMessages(channelId, new ArrayList<>(replyIdsSet));
         Map<Long, CacheMessage> replyMessageMap = new HashMap<>(replyMessages.size());
         for (CacheMessage message : replyMessages) {
-            replyMessageMap.put(message.getMessageId(), message);
+            replyMessageMap.put(message.messageId(), message);
         }
         return replyMessageMap;
     }
@@ -128,21 +128,21 @@ public class ReadMessageService {
         List<MessageResponse> result = new ArrayList<>();
         for (CacheMessage message : messages) {
             MessageResponse temporary = new MessageResponse();
-            temporary.setMessageId(message.getMessageId().toString());
-            temporary.setContent(message.getContent());
-            temporary.setCreateAt(message.getCreateAt());
-            temporary.setStatus(message.getStatus());
-            if (message.getSenderId() != null) {
-                temporary.setSenderId(message.getSenderId().toString());
+            temporary.setMessageId(message.messageId().toString());
+            temporary.setContent(message.content());
+            temporary.setCreateAt(message.createAt());
+            temporary.setStatus(message.status());
+            if (message.senderId() != null) {
+                temporary.setSenderId(message.senderId().toString());
             }
 
-            if (message.getReplyToId() != null) {
-                CacheMessage reply = replyMessageMap.get(message.getReplyToId());
+            if (message.replyToId() != null) {
+                CacheMessage reply = replyMessageMap.get(message.replyToId());
                 if (reply != null) {
-                    temporary.setReplyToId(reply.getMessageId().toString());
-                    temporary.setReplyContent(reply.getContent());
-                    if (reply.getSenderId() != null) {
-                        temporary.setReplierId(reply.getSenderId().toString());
+                    temporary.setReplyToId(reply.messageId().toString());
+                    temporary.setReplyContent(reply.content());
+                    if (reply.senderId() != null) {
+                        temporary.setReplierId(reply.senderId().toString());
                     }
                 }
             }

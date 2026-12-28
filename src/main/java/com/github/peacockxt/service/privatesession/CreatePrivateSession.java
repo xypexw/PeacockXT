@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.privatesession;
 
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.PrivateSessionRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePrivateSession;
 import com.github.peacockxt.models.PrivateSession;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -22,7 +22,7 @@ import java.time.LocalDateTime;
 public class CreatePrivateSession {
 
     private final PrivateSessionRepository privateSessionRepository;
-    private final PrivateSessionRedisDao privateSessionRedisDao;
+    private final PrivateSessionRedisStore privateSessionRedisStore;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
 
@@ -49,12 +49,12 @@ public class CreatePrivateSession {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                privateSessionRedisDao.indexSessionForParticipants(
+                privateSessionRedisStore.indexSessionForParticipants(
                         receiverId,
                         connectorId,
                         privateSession.getId()
                 );
-                privateSessionRedisDao.cacheSession(cacheSession);
+                privateSessionRedisStore.cacheSession(cacheSession);
             }
         });
     }

@@ -2,7 +2,7 @@ package com.github.peacockxt.service.post;
 
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.PostPayload;
-import com.github.peacockxt.infrastructure.cache.PostRedisDao;
+import com.github.peacockxt.infrastructure.cache.PostRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CachePost;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -31,7 +31,7 @@ public class CreatePostService {
 
     private final PostRepository postRepository;
     private final TeamRepository teamRepository;
-    private final PostRedisDao postRedisDao;
+    private final PostRedisStore postRedisStore;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
     private final LocalEventDispatcher localEventDispatcher;
@@ -48,7 +48,7 @@ public class CreatePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.cachePostAndIndex(teamId, cachePost);
+                postRedisStore.cachePostAndIndex(teamId, cachePost);
             }
         });
     }

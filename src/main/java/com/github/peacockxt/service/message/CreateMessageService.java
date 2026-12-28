@@ -3,7 +3,7 @@ package com.github.peacockxt.service.message;
 import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.MessagePayload;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.MessageRedisDao;
+import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMessage;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
@@ -32,7 +32,7 @@ import java.util.Objects;
 public class CreateMessageService {
 
     private final MessageRepository messageRepository;
-    private final MessageRedisDao messageRedisDao;
+    private final MessageRedisStore messageRedisStore;
     private final ChannelRepository channelRepository;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final AccessGuard accessGuard;
@@ -45,7 +45,7 @@ public class CreateMessageService {
 
         if (replyId != null) {
             CacheMessage replyTarget = messageProvider.findById(replyId).orElse(null);
-            if (replyTarget == null || !Objects.equals(channelId, replyTarget.getChannelId())) {
+            if (replyTarget == null || !Objects.equals(channelId, replyTarget.channelId())) {
                 throw AppException.notFound("Reply target message does not exist in this channel");
             }
         }
@@ -59,7 +59,7 @@ public class CreateMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                messageRedisDao.cacheMessageAndIndex(channelId, cacheMessage);
+                messageRedisStore.cacheMessageAndIndex(channelId, cacheMessage);
             }
         });
     }

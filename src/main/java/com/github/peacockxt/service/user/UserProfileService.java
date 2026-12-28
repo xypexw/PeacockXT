@@ -3,7 +3,7 @@ package com.github.peacockxt.service.user;
 import com.github.peacockxt.dto.request.updaterequest.UpdateUserProfileRequest;
 import com.github.peacockxt.dto.response.UserResponse;
 import com.github.peacockxt.exception.AppException;
-import com.github.peacockxt.infrastructure.cache.UserSessionRedisDao;
+import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.constant.UserStatus;
 import com.github.peacockxt.repository.implementation.UserRepository;
@@ -23,7 +23,7 @@ import java.time.LocalDateTime;
 public class UserProfileService {
 
     private final UserRepository userRepository;
-    private final UserSessionRedisDao userSessionRedisDao;
+    private final UserSessionRedisStore userSessionRedisStore;
     private final AccessGuard accessGuard;
 
     @Transactional
@@ -65,7 +65,7 @@ public class UserProfileService {
 
         userRepository.save(user);
 
-        afterCommit(() -> userSessionRedisDao.evictUserProfile(userId));
+        afterCommit(() -> userSessionRedisStore.evictUserProfile(userId));
 
         return UserResponse.builder()
                 .userId(user.getUserId())

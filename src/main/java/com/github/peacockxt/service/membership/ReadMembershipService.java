@@ -1,7 +1,7 @@
 package com.github.peacockxt.service.membership;
 
 import com.github.peacockxt.dto.response.MembershipResponse;
-import com.github.peacockxt.infrastructure.cache.MembershipRedisDao;
+import com.github.peacockxt.infrastructure.cache.MembershipRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheMembership;
 import com.github.peacockxt.models.Membership;
 import com.github.peacockxt.models.constant.MembershipStatus;
@@ -20,7 +20,7 @@ import java.util.*;
 public class ReadMembershipService {
 
     private final MembershipRepository membershipRepository;
-    private final MembershipRedisDao membershipRedisDao;
+    private final MembershipRedisStore membershipRedisStore;
     private final AccessGuard accessGuard;
 
     public MembershipResponse getSingleMembership(Long userId, Long teamId) {
@@ -55,27 +55,27 @@ public class ReadMembershipService {
     }
 
     private List<Long> getTeamIdsOfUser(Long userId) {
-        Set<Long> cachedIds = membershipRedisDao.findUserTeamIds(userId);
+        Set<Long> cachedIds = membershipRedisStore.findUserTeamIds(userId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return new ArrayList<>(cachedIds);
         }
 
         List<Long> dbIds = membershipRepository.findActiveTeamIdsByUserId(userId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.replaceUserTeamIndex(userId, dbIds);
+            membershipRedisStore.replaceUserTeamIndex(userId, dbIds);
         }
         return dbIds != null ? dbIds : Collections.emptyList();
     }
 
     private List<Long> getUserIdsInTeam(Long teamId) {
-        Set<Long> cachedIds = membershipRedisDao.findTeamMemberIds(teamId);
+        Set<Long> cachedIds = membershipRedisStore.findTeamMemberIds(teamId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return new ArrayList<>(cachedIds);
         }
 
         List<Long> dbIds = membershipRepository.findActiveUserIdsByTeamId(teamId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.replaceTeamMemberIndex(teamId, dbIds);
+            membershipRedisStore.replaceTeamMemberIndex(teamId, dbIds);
         }
         return dbIds != null ? dbIds : Collections.emptyList();
     }
@@ -85,12 +85,12 @@ public class ReadMembershipService {
             return Collections.emptyList();
         }
 
-        List<CacheMembership> cachedMemberships = membershipRedisDao.findMembershipsByUser(userId, teamIds);
+        List<CacheMembership> cachedMemberships = membershipRedisStore.findMembershipsByUser(userId, teamIds);
         Map<Long, CacheMembership> pool = new HashMap<>(teamIds.size());
         if (cachedMemberships != null) {
             for (CacheMembership m : cachedMemberships) {
-                if (m != null && m.getTeamId() != null) {
-                    pool.put(m.getTeamId(), m);
+                if (m != null && m.teamId() != null) {
+                    pool.put(m.teamId(), m);
                 }
             }
         }
@@ -107,18 +107,18 @@ public class ReadMembershipService {
             List<CacheMembership> toCache = new ArrayList<>(dbMemberships.size());
             for (Membership entity : dbMemberships) {
                 CacheMembership cacheMembership = MembershipProvider.toCacheMembership(entity);
-                pool.put(cacheMembership.getTeamId(), cacheMembership);
+                pool.put(cacheMembership.teamId(), cacheMembership);
                 toCache.add(cacheMembership);
             }
             if (!toCache.isEmpty()) {
-                membershipRedisDao.cacheMemberships(toCache);
+                membershipRedisStore.cacheMemberships(toCache);
             }
         }
 
         List<CacheMembership> result = new ArrayList<>(teamIds.size());
         for (Long teamId : teamIds) {
             CacheMembership m = pool.get(teamId);
-            if (m != null && MembershipStatus.isActive(m.getStatus())) {
+            if (m != null && MembershipStatus.isActive(m.status())) {
                 result.add(m);
             }
         }
@@ -130,12 +130,12 @@ public class ReadMembershipService {
             return Collections.emptyList();
         }
 
-        List<CacheMembership> cachedMemberships = membershipRedisDao.findMembershipsByTeam(teamId, userIds);
+        List<CacheMembership> cachedMemberships = membershipRedisStore.findMembershipsByTeam(teamId, userIds);
         Map<Long, CacheMembership> pool = new HashMap<>(userIds.size());
         if (cachedMemberships != null) {
             for (CacheMembership m : cachedMemberships) {
-                if (m != null && m.getUserId() != null) {
-                    pool.put(m.getUserId(), m);
+                if (m != null && m.userId() != null) {
+                    pool.put(m.userId(), m);
                 }
             }
         }
@@ -152,18 +152,18 @@ public class ReadMembershipService {
             List<CacheMembership> toCache = new ArrayList<>(dbMemberships.size());
             for (Membership entity : dbMemberships) {
                 CacheMembership cacheMembership = MembershipProvider.toCacheMembership(entity);
-                pool.put(cacheMembership.getUserId(), cacheMembership);
+                pool.put(cacheMembership.userId(), cacheMembership);
                 toCache.add(cacheMembership);
             }
             if (!toCache.isEmpty()) {
-                membershipRedisDao.cacheMemberships(toCache);
+                membershipRedisStore.cacheMemberships(toCache);
             }
         }
 
         List<CacheMembership> result = new ArrayList<>(userIds.size());
         for (Long userId : userIds) {
             CacheMembership m = pool.get(userId);
-            if (m != null && MembershipStatus.isActive(m.getStatus())) {
+            if (m != null && MembershipStatus.isActive(m.status())) {
                 result.add(m);
             }
         }
@@ -176,11 +176,11 @@ public class ReadMembershipService {
 
     private MembershipResponse toResponse(CacheMembership m) {
         return MembershipResponse.builder()
-                .membershipId(m.getMembershipId())
-                .userId(m.getUserId())
-                .teamId(m.getTeamId())
-                .role(m.getRole())
-                .status(m.getStatus())
+                .membershipId(m.membershipId())
+                .userId(m.userId())
+                .teamId(m.teamId())
+                .role(m.role())
+                .status(m.status())
                 .build();
     }
 }

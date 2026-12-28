@@ -26,7 +26,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class TeamChannelRedisDao {
+public class TeamChannelRedisStore {
 
     private static final int MAX_INDEX_SIZE = 500;
 
@@ -174,17 +174,17 @@ public class TeamChannelRedisDao {
     }
 
     public void cacheTeam(CacheTeam team) {
-        if (team == null || team.getTeamId() == null) {
+        if (team == null || team.teamId() == null) {
             return;
         }
 
         redisGuard.safeWrite(
                 () -> teamRedisTemplate.opsForValue().set(
-                        RedisKey.TEAM_INFO.build(team.getTeamId()),
+                        RedisKey.TEAM_INFO.build(team.teamId()),
                         team,
                         addJitter(RedisKey.TEAM_INFO.getTtl())
                 ),
-                "cacheTeam: teamId=" + team.getTeamId()
+                "cacheTeam: teamId=" + team.teamId()
         );
     }
 
@@ -196,8 +196,8 @@ public class TeamChannelRedisDao {
         redisGuard.safeWrite(() -> {
             var teamMap = HashMap.<String, CacheTeam>newHashMap(teams.size());
             for (CacheTeam team : teams) {
-                if (team != null && team.getTeamId() != null) {
-                    teamMap.put(RedisKey.TEAM_INFO.build(team.getTeamId()), team);
+                if (team != null && team.teamId() != null) {
+                    teamMap.put(RedisKey.TEAM_INFO.build(team.teamId()), team);
                 }
             }
             redisBatch.multiSetWithTtl(
@@ -252,16 +252,16 @@ public class TeamChannelRedisDao {
     // ==========================================
 
     public void cacheChannel(CacheChannel channel) {
-        if (channel == null || channel.getChannelId() == null) {
+        if (channel == null || channel.channelId() == null) {
             return;
         }
         redisGuard.safeWrite(
                 () -> channelRedisTemplate.opsForValue().set(
-                        RedisKey.CHANNEL_INFO.build(channel.getChannelId()),
+                        RedisKey.CHANNEL_INFO.build(channel.channelId()),
                         channel,
                         addJitter(RedisKey.CHANNEL_INFO.getTtl())
                 ),
-                "cacheChannel: channelId=" + channel.getChannelId()
+                "cacheChannel: channelId=" + channel.channelId()
         );
     }
 
@@ -305,8 +305,8 @@ public class TeamChannelRedisDao {
         redisGuard.safeWrite(() -> {
             var channelMap = HashMap.<String, CacheChannel>newHashMap(channels.size());
             for (CacheChannel channel : channels) {
-                if (channel != null && channel.getChannelId() != null) {
-                    channelMap.put(RedisKey.CHANNEL_INFO.build(channel.getChannelId()), channel);
+                if (channel != null && channel.channelId() != null) {
+                    channelMap.put(RedisKey.CHANNEL_INFO.build(channel.channelId()), channel);
                 }
             }
             redisBatch.multiSetWithTtl(

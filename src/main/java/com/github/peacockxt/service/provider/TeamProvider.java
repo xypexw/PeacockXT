@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheTeam;
 import com.github.peacockxt.models.Team;
 import com.github.peacockxt.models.constant.EntityStatus;
@@ -15,13 +15,13 @@ import java.util.*;
 public class TeamProvider {
 
     private final TeamRepository teamRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
 
     public Optional<CacheTeam> findById(Long teamId) {
         if (teamId == null) {
             return Optional.empty();
         }
-        CacheTeam cached = teamChannelRedisDao.findTeam(teamId);
+        CacheTeam cached = teamChannelRedisStore.findTeam(teamId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class TeamProvider {
         }
 
         CacheTeam cacheTeam = toCacheTeam(team);
-        teamChannelRedisDao.cacheTeam(cacheTeam);
+        teamChannelRedisStore.cacheTeam(cacheTeam);
         return Optional.of(cacheTeam);
     }
 
@@ -49,12 +49,12 @@ public class TeamProvider {
             return Collections.emptyMap();
         }
 
-        List<CacheTeam> cached = teamChannelRedisDao.findTeams(uniqueIds);
+        List<CacheTeam> cached = teamChannelRedisStore.findTeams(uniqueIds);
         Map<Long, CacheTeam> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CacheTeam t : cached) {
-                if (t != null && t.getTeamId() != null) {
-                    pool.put(t.getTeamId(), t);
+                if (t != null && t.teamId() != null) {
+                    pool.put(t.teamId(), t);
                 }
             }
         }
@@ -71,13 +71,13 @@ public class TeamProvider {
             List<CacheTeam> toCache = new ArrayList<>(fromDb.size());
             for (Team entity : fromDb) {
                 CacheTeam cacheTeam = toCacheTeam(entity);
-                pool.put(cacheTeam.getTeamId(), cacheTeam);
-                if (!EntityStatus.DELETED.matches(cacheTeam.getStatus())) {
+                pool.put(cacheTeam.teamId(), cacheTeam);
+                if (!EntityStatus.DELETED.matches(cacheTeam.status())) {
                     toCache.add(cacheTeam);
                 }
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.cacheTeams(toCache);
+                teamChannelRedisStore.cacheTeams(toCache);
             }
         }
 

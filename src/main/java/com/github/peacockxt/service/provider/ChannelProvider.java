@@ -1,6 +1,6 @@
 package com.github.peacockxt.service.provider;
 
-import com.github.peacockxt.infrastructure.cache.TeamChannelRedisDao;
+import com.github.peacockxt.infrastructure.cache.TeamChannelRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheChannel;
 import com.github.peacockxt.models.Channel;
 import com.github.peacockxt.repository.implementation.ChannelRepository;
@@ -14,13 +14,13 @@ import java.util.*;
 public class ChannelProvider {
 
     private final ChannelRepository channelRepository;
-    private final TeamChannelRedisDao teamChannelRedisDao;
+    private final TeamChannelRedisStore teamChannelRedisStore;
 
     public Optional<CacheChannel> findById(Long channelId) {
         if (channelId == null) {
             return Optional.empty();
         }
-        CacheChannel cached = teamChannelRedisDao.findChannel(channelId);
+        CacheChannel cached = teamChannelRedisStore.findChannel(channelId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class ChannelProvider {
         }
 
         CacheChannel cacheChannel = toCacheChannel(channel);
-        teamChannelRedisDao.cacheChannel(cacheChannel);
+        teamChannelRedisStore.cacheChannel(cacheChannel);
         return Optional.of(cacheChannel);
     }
 
@@ -48,12 +48,12 @@ public class ChannelProvider {
             return Collections.emptyMap();
         }
 
-        List<CacheChannel> cached = teamChannelRedisDao.findChannels(uniqueIds);
+        List<CacheChannel> cached = teamChannelRedisStore.findChannels(uniqueIds);
         Map<Long, CacheChannel> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CacheChannel c : cached) {
-                if (c != null && c.getChannelId() != null) {
-                    pool.put(c.getChannelId(), c);
+                if (c != null && c.channelId() != null) {
+                    pool.put(c.channelId(), c);
                 }
             }
         }
@@ -70,11 +70,11 @@ public class ChannelProvider {
             List<CacheChannel> toCache = new ArrayList<>(fromDb.size());
             for (Channel entity : fromDb) {
                 CacheChannel cacheChannel = toCacheChannel(entity);
-                pool.put(cacheChannel.getChannelId(), cacheChannel);
+                pool.put(cacheChannel.channelId(), cacheChannel);
                 toCache.add(cacheChannel);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.cacheChannels(toCache);
+                teamChannelRedisStore.cacheChannels(toCache);
             }
         }
 

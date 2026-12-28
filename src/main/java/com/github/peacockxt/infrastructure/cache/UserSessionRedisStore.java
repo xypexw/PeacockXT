@@ -17,7 +17,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKey
 
 @Component
 @RequiredArgsConstructor
-public class UserSessionRedisDao {
+public class UserSessionRedisStore {
 
     private final RedisTemplate<String, CacheUser> userRedisTemplate;
     private final RedisTemplate<String, Long> userIdRedisTemplate;
@@ -70,16 +70,16 @@ public class UserSessionRedisDao {
     }
 
     public void cacheUserProfile(CacheUser user) {
-        if (user == null || user.getUserId() == null) {
+        if (user == null || user.userId() == null) {
             return;
         }
         redisGuard.safeWrite(
                 () -> userRedisTemplate.opsForValue().set(
-                        RedisKey.USER_PROFILE.build(user.getUserId()),
+                        RedisKey.USER_PROFILE.build(user.userId()),
                         user,
                         addJitter(RedisKey.USER_PROFILE.getTtl())
                 ),
-                "cacheUserProfile: userId=" + user.getUserId()
+                "cacheUserProfile: userId=" + user.userId()
         );
     }
 
@@ -115,8 +115,8 @@ public class UserSessionRedisDao {
         redisGuard.safeWrite(() -> {
             var profileMap = HashMap.<String, CacheUser>newHashMap(users.size());
             for (CacheUser user : users) {
-                if (user != null && user.getUserId() != null) {
-                    profileMap.put(RedisKey.USER_PROFILE.build(user.getUserId()), user);
+                if (user != null && user.userId() != null) {
+                    profileMap.put(RedisKey.USER_PROFILE.build(user.userId()), user);
                 }
             }
             redisBatch.multiSetWithTtl(

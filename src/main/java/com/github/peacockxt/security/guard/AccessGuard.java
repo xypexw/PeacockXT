@@ -101,7 +101,7 @@ public class AccessGuard {
         requireAuthenticatedUserId(userId);
         CacheUser user = userProvider.findById(userId)
                 .orElseThrow(() -> AppException.unauthorized("User does not exist"));
-        if (UserStatus.isBlocked(user.getStatus())) {
+        if (UserStatus.isBlocked(user.status())) {
             throw AppException.forbidden("User account is blocked or deleted");
         }
         return user;
@@ -126,7 +126,7 @@ public class AccessGuard {
         }
         CacheUser user = userProvider.findById(targetUserId)
                 .orElseThrow(() -> AppException.notFound("Target user does not exist"));
-        if (UserStatus.isBlocked(user.getStatus())) {
+        if (UserStatus.isBlocked(user.status())) {
             throw AppException.forbidden("Target user account is blocked or deleted");
         }
         return user;
@@ -148,7 +148,7 @@ public class AccessGuard {
             throw AppException.badRequest("Valid team ID is required");
         }
         return teamProvider.findById(teamId)
-                .filter(team -> !EntityStatus.DELETED.matches(team.getStatus()))
+                .filter(team -> !EntityStatus.DELETED.matches(team.status()))
                 .orElseThrow(() -> AppException.notFound("Team not found"));
     }
 
@@ -175,13 +175,13 @@ public class AccessGuard {
         requireAuthenticatedUserId(userId);
         CacheTeam team = requireActiveTeam(teamId);
 
-        CacheMembership membership = membershipProvider.findByUserAndTeam(userId, team.getTeamId())
+        CacheMembership membership = membershipProvider.findByUserAndTeam(userId, team.teamId())
                 .orElseThrow(() -> AppException.forbidden("You are not a member of this team"));
 
-        if (MembershipStatus.isPending(membership.getStatus())) {
+        if (MembershipStatus.isPending(membership.status())) {
             throw AppException.forbidden("Your membership is pending approval");
         }
-        if (!MembershipStatus.isActive(membership.getStatus())) {
+        if (!MembershipStatus.isActive(membership.status())) {
             throw AppException.forbidden("You are not an active member of this team");
         }
         return new TeamAccess(team, membership);
@@ -216,7 +216,7 @@ public class AccessGuard {
      */
     public CacheMembership requireTeamWriter(Long userId, Long teamId) {
         CacheMembership membership = requireTeamMember(userId, teamId);
-        if (TeamRole.READER.matches(membership.getRole())) {
+        if (TeamRole.READER.matches(membership.role())) {
             throw AppException.forbidden("Readers do not have write permission");
         }
         return membership;
@@ -236,7 +236,7 @@ public class AccessGuard {
      */
     public CacheMembership requireTeamAdmin(Long userId, Long teamId) {
         CacheMembership membership = requireTeamMember(userId, teamId);
-        if (!TeamRole.isTeamAdmin(membership.getRole())) {
+        if (!TeamRole.isTeamAdmin(membership.role())) {
             throw AppException.forbidden("Only team OWNER or ADMIN can perform this action");
         }
         return membership;
@@ -249,7 +249,7 @@ public class AccessGuard {
      * <ol>
      *   <li>Channel phải tồn tại và chưa bị {@code DELETED}.</li>
      *   <li>Nếu endpoint có truyền kèm {@code expectedTeamId}, bắt buộc channel phải thuộc đúng team đó (chặn IDOR chéo team).</li>
-     *   <li>Dựa vào {@code channel.getTeamId()} thật từ DB/Cache để kiểm tra team cha còn sống và user là thành viên {@code ACTIVE}
+     *   <li>Dựa vào {@code channel.teamId()} thật từ DB/Cache để kiểm tra team cha còn sống và user là thành viên {@code ACTIVE}
      *       (nếu {@code requireWrite = true} thì chặn thêm vai trò {@code READER}).</li>
      * </ol>
      * </p>
@@ -269,16 +269,16 @@ public class AccessGuard {
             throw AppException.badRequest("Valid channel ID is required");
         }
         CacheChannel channel = channelProvider.findById(channelId)
-                .filter(c -> !EntityStatus.DELETED.matches(c.getStatus()))
+                .filter(c -> !EntityStatus.DELETED.matches(c.status()))
                 .orElseThrow(() -> AppException.notFound("Channel not found"));
 
-        if (expectedTeamId != null && !Objects.equals(expectedTeamId, channel.getTeamId())) {
+        if (expectedTeamId != null && !Objects.equals(expectedTeamId, channel.teamId())) {
             throw AppException.notFound("Channel does not belong to this team");
         }
 
         CacheMembership membership = requireWrite
-                ? requireTeamWriter(userId, channel.getTeamId())
-                : requireTeamMember(userId, channel.getTeamId());
+                ? requireTeamWriter(userId, channel.teamId())
+                : requireTeamMember(userId, channel.teamId());
         return new ChannelAccess(channel, membership);
     }
 
@@ -305,16 +305,16 @@ public class AccessGuard {
             throw AppException.badRequest("Valid post ID is required");
         }
         CachePost post = postProvider.findById(postId)
-                .filter(p -> !EntityStatus.DELETED.matches(p.getStatus()))
+                .filter(p -> !EntityStatus.DELETED.matches(p.status()))
                 .orElseThrow(() -> AppException.notFound("Post not found"));
 
-        if (expectedTeamId != null && !Objects.equals(expectedTeamId, post.getTeamId())) {
+        if (expectedTeamId != null && !Objects.equals(expectedTeamId, post.teamId())) {
             throw AppException.notFound("Post does not belong to this team");
         }
 
         CacheMembership membership = requireWrite
-                ? requireTeamWriter(userId, post.getTeamId())
-                : requireTeamMember(userId, post.getTeamId());
+                ? requireTeamWriter(userId, post.teamId())
+                : requireTeamMember(userId, post.teamId());
         return new PostAccess(post, membership);
     }
 
@@ -340,11 +340,11 @@ public class AccessGuard {
             throw AppException.badRequest("Valid private session ID is required");
         }
         CachePrivateSession session = privateSessionProvider.findById(sessionId)
-                .filter(s -> !EntityStatus.DELETED.matches(s.getStatus()))
+                .filter(s -> !EntityStatus.DELETED.matches(s.status()))
                 .orElseThrow(() -> AppException.notFound("Private session not found"));
 
-        boolean isParticipant = Objects.equals(userId, session.getConnectorId())
-                || Objects.equals(userId, session.getReceiverId());
+        boolean isParticipant = Objects.equals(userId, session.connectorId())
+                || Objects.equals(userId, session.receiverId());
         if (!isParticipant) {
             throw AppException.forbidden("You are not a participant of this private session");
         }
@@ -375,10 +375,10 @@ public class AccessGuard {
             Map<Long, CacheChannel> channels = channelProvider.findByIds(channelIds);
             for (Long channelId : channelIds) {
                 CacheChannel channel = channels.get(channelId);
-                if (channel == null || EntityStatus.DELETED.matches(channel.getStatus())) {
+                if (channel == null || EntityStatus.DELETED.matches(channel.status())) {
                     throw AppException.notFound("Channel not found");
                 }
-                requiredTeamIds.add(channel.getTeamId());
+                requiredTeamIds.add(channel.teamId());
             }
         }
 
@@ -391,10 +391,10 @@ public class AccessGuard {
             Map<Long, CachePost> posts = postProvider.findByIds(postIds);
             for (Long postId : postIds) {
                 CachePost post = posts.get(postId);
-                if (post == null || EntityStatus.DELETED.matches(post.getStatus())) {
+                if (post == null || EntityStatus.DELETED.matches(post.status())) {
                     throw AppException.notFound("Post not found");
                 }
-                requiredTeamIds.add(post.getTeamId());
+                requiredTeamIds.add(post.teamId());
             }
         }
 
@@ -410,7 +410,7 @@ public class AccessGuard {
                 Map<Long, CacheTeam> teams = teamProvider.findByIds(requiredTeamIds);
                 for (Long teamId : requiredTeamIds) {
                     CacheTeam team = teams.get(teamId);
-                    if (team == null || EntityStatus.DELETED.matches(team.getStatus())) {
+                    if (team == null || EntityStatus.DELETED.matches(team.status())) {
                         throw AppException.notFound("Team not found");
                     }
                 }
@@ -433,11 +433,11 @@ public class AccessGuard {
             Map<Long, CachePrivateSession> sessions = privateSessionProvider.findByIds(sessionIds);
             for (Long sessionId : sessionIds) {
                 CachePrivateSession session = sessions.get(sessionId);
-                if (session == null || EntityStatus.DELETED.matches(session.getStatus())) {
+                if (session == null || EntityStatus.DELETED.matches(session.status())) {
                     throw AppException.notFound("Private session not found");
                 }
-                boolean isParticipant = Objects.equals(userId, session.getConnectorId())
-                        || Objects.equals(userId, session.getReceiverId());
+                boolean isParticipant = Objects.equals(userId, session.connectorId())
+                        || Objects.equals(userId, session.receiverId());
                 if (!isParticipant) {
                     throw AppException.forbidden("You are not a participant of this private session");
                 }

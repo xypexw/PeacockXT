@@ -2,7 +2,7 @@ package com.github.peacockxt.service.storage;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.peacockxt.infrastructure.cache.TicketRedisDao;
+import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
 import com.github.peacockxt.service.comment.CreateCommentService;
 import com.github.peacockxt.service.directmessage.CreateDirectMessageService;
@@ -32,7 +32,7 @@ public class MinioWebhookService {
     private static final String TYPE_COMMENT_FILE = "COMMENT_FILE";
 
     private final MinioClient minioClient;
-    private final TicketRedisDao ticketRedisDao;
+    private final TicketRedisStore ticketRedisStore;
     private final ObjectMapper objectMapper;
     private final AvatarService avatarService;
     private final EmojiService emojiService;
@@ -102,11 +102,11 @@ public class MinioWebhookService {
         }
         String actualObjectRef = actualBucket + "/" + objectKey;
 
-        CacheUploadTicket ticket = ticketRedisDao.consumeUploadTicket(ticketId);
+        CacheUploadTicket ticket = ticketRedisStore.consumeUploadTicket(ticketId);
         if (ticket == null) {
             // Idempotent retry guard: if the ticket was already consumed on delivery #1 and this exact
             // object was committed, ignore the duplicate webhook and never delete the valid MinIO object.
-            String committedObjectRef = ticketRedisDao.findCommittedUploadObject(ticketId);
+            String committedObjectRef = ticketRedisStore.findCommittedUploadObject(ticketId);
             if (actualObjectRef.equals(committedObjectRef)) {
                 log.info("Ignoring duplicate MinIO webhook delivery for already-committed object [{}], ticketId=[{}]",
                         actualObjectRef, ticketId);
@@ -132,13 +132,13 @@ public class MinioWebhookService {
         }
 
         // Record committed marker before DB persistence to guard against both early and post-commit retries
-        ticketRedisDao.markUploadCommitted(ticketId, actualObjectRef);
+        ticketRedisStore.markUploadCommitted(ticketId, actualObjectRef);
 
         try {
             dispatchByType(expectedType, objectKey, fileSize, ticket);
         } catch (Exception e) {
             // Roll back committed marker on persistence failure before compensating object deletion
-            ticketRedisDao.unmarkUploadCommitted(ticketId);
+            ticketRedisStore.unmarkUploadCommitted(ticketId);
             log.error("Domain persistence failed after MinIO upload [type={}, bucket={}, key={}]. Compensating by removing object.",
                     expectedType, actualBucket, objectKey, e);
             deleteObject(actualBucket, objectKey);

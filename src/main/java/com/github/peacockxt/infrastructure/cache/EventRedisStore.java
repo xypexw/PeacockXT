@@ -24,7 +24,7 @@ import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLon
 
 @Component
 @RequiredArgsConstructor
-public class EventRedisDao {
+public class EventRedisStore {
 
     private static final int MAX_INDEX_SIZE = 500;
 
@@ -34,12 +34,12 @@ public class EventRedisDao {
     private final RedisOperationGuard redisGuard;
 
     public void cacheEventAndIndex(Long teamId, CacheEvent event) {
-        if (teamId == null || event == null || event.getEventId() == null) {
+        if (teamId == null || event == null || event.eventId() == null) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
-            Long eventId = event.getEventId();
+            Long eventId = event.eventId();
 
             eventRedisTemplate.opsForValue().set(
                     RedisKey.EVENT_DATA.build(eventId),
@@ -56,7 +56,7 @@ public class EventRedisDao {
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "cacheEventAndIndex: teamId=" + teamId + ", eventId=" + event.getEventId());
+        }, "cacheEventAndIndex: teamId=" + teamId + ", eventId=" + event.eventId());
     }
 
     public void cacheEvents(List<CacheEvent> events) {
@@ -66,8 +66,8 @@ public class EventRedisDao {
         redisGuard.safeWrite(() -> {
             var eventMap = HashMap.<String, CacheEvent>newHashMap(events.size());
             for (CacheEvent event : events) {
-                if (event != null && event.getEventId() != null) {
-                    eventMap.put(RedisKey.EVENT_DATA.build(event.getEventId()), event);
+                if (event != null && event.eventId() != null) {
+                    eventMap.put(RedisKey.EVENT_DATA.build(event.eventId()), event);
                 }
             }
             redisBatch.multiSetWithTtl(
