@@ -1,64 +1,85 @@
-# ADR-008: Centralized `AccessGuard`, Pure Data Providers & 3-State Membership Lifecycle
+# ADR-008: Centralized `AccessGuard`, Pure Providers, 3-State Membership & Invite Tickets
 
-- **Status:** Accepted
-- **Date:** 2026-12-12
-- **Components:** `security/guard/AccessGuard.java`, `exception/AppException.java`, `exception/ErrorCode.java`, `controller/GlobalExceptionHandler.java`, `service/provider/*Provider.java`, `models/Membership.java`, `models/constant/{MembershipStatus,TeamType,TeamRole}.java`, `service/membership/*Service.java`
+- **Status:** Accepted *(Updated 2026-12-28: Added `requireBatchResourceAccess`, Lua-guarded `MembershipRedisStore` storing `userId`/`teamId` sets without `MBS_INFO`, and Lua-backed Team Invite Links)*
+- **Date:** 2026-12-12 (Updated 2026-12-28)
+- **Components:** `security/guard/AccessGuard.java`, `exception/AppException.java`, `exception/ErrorCode.java`, `controller/GlobalExceptionHandler.java`, `service/provider/*Provider.java`, `infrastructure/cache/MembershipRedisStore.java`, `infrastructure/cache/TicketRedisStore.java`, `infrastructure/cache/RedisLuaScripts.java`, `models/Membership.java`, `service/membership/*Service.java`
 
 ---
 
 ## Context
 
-Prior to this refactor, validation, authorization, and data retrieval were tightly coupled across PeacockXTR:
-1. `*Provider` classes mixed read-through caching with business checks (`has*()`), write/delete operations (`MembershipProvider.deleteBulkMembership`), and duplicated `try/catch` wrapping into `DatabaseException`.
-2. Authorization rules were split unevenly across `MessagePolicy`, `CommentPolicy`, `TeamPermission`, and inline service guards — some endpoints trusted client-supplied `X-Membership-Id` or `X-User-Role`, and `GET /channels/{id}/messages` did not check `X-User-Id`.
-3. Nearly all business failures threw `BusinessLogicException` mapped to HTTP `400 BUSINESS_RULE_VIOLATION`, making it impossible for BFF/Frontend clients to distinguish validation errors (`400`), missing authentication (`401`), forbidden/pending access (`403`), missing entities (`404`), and state conflicts (`409`).
-4. Adding a `PENDING` approval flow and soft-delete (`DELETED`) status to `membership` would have required editing dozens of scattered checks across REST services, storage controllers, and WebSocket security.
+Scattered policy classes, read-through providers that also wrote/validated business state, inconsistent `400` business exceptions, and legacy trust in client-supplied `X-Membership-Id` / `X-User-Role` headers made authorization brittle and error-prone. Introducing `PENDING` approval, soft-deleted `DELETED` memberships, batch private downloads, and multi-use Team Invite Links required a single authoritative enforcement choke point and strictly pure data providers.
 
----
+## `AccessGuard` Decision Hierarchy & 3-State Membership Lifecycle
+
+```mermaid
+flowchart TD
+    CALL["Incoming REST / Storage / WebSocket Call (X-User-Id)"] --> AUTH["requireAuthenticatedUserId / requireActiveCaller"]
+    AUTH -->|"userId <= 0 or missing/unknown"| E401["401 UNAUTHORIZED"]
+    AUTH -->|"UserStatus BANNED/SUSPENDED/DELETED/INACTIVE"| E403U["403 FORBIDDEN"]
+
+    AUTH --> RES{"Resource Scope?"}
+    RES -->|"Team / Channel / Post"| PARENT["Verify Active Non-DELETED Parent (+ expectedTeamId anti-IDOR)"]
+    PARENT -->|"Missing or DELETED or Cross-Team"| E404["404 NOT_FOUND"]
+    PARENT --> MBS["Lookup USER_TEAM_MBS(userId, teamId) via MembershipProvider"]
+    MBS -->|"Absent / PENDING / DELETED"| E403M["403 FORBIDDEN"]
+    MBS -->|"ACTIVE"| ROLE{"Required Permission Level?"}
+    ROLE -->|"Member (Read / WS)"| OK["Return Guard-that-Returns Record"]
+    ROLE -->|"Writer (Create/Edit/Upload)"| CHK_W{"Role == READER?"}
+    CHK_W -->|"Yes"| E403R["403 FORBIDDEN"]
+    CHK_W -->|"No (MEMBER/LEADER/ADMIN/OWNER)"| OK
+    ROLE -->|"Admin (Manage Team/Members/Invites)"| CHK_A{"OWNER or ADMIN?"}
+    CHK_A -->|"No"| E403A["403 FORBIDDEN"]
+    CHK_A -->|"Yes"| OK
+
+    RES -->|"PrivateSession (DM)"| SESS["Verify Non-DELETED Session & caller in (connectorId, receiverId)"]
+    SESS -->|"Not Participant"| E403S["403 FORBIDDEN"]
+    SESS -->|"Participant"| OK
+
+    RES -->|"Batch Private Downloads"| BATCH["requireBatchResourceAccess(): Batch multiGet Channels/Posts/Sessions + Single getActiveTeamIdsOfUser()"]
+    BATCH --> OK
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE : CreateTeam (OWNER) / Join PUBLIC / Admin Add / Accept Invite Link
+    [*] --> PENDING : Self-Service Join PRIVATE Team
+    PENDING --> ACTIVE : Admin Approve / Admin Direct Add / Accept Invite Link
+    PENDING --> DELETED : User Cancels Request or Admin Rejects
+    ACTIVE --> DELETED : Member Leaves (not last OWNER) / Admin Kicks / Team Soft-Deleted
+    DELETED --> ACTIVE : Re-Join PUBLIC / Admin Re-Add / Accept Invite Link (In-place row reactivation)
+    DELETED --> PENDING : Re-Join PRIVATE Team (In-place row reactivation)
+```
 
 ## Decision
 
-### 1. Pure Data Providers (`service/provider/*`)
-- All 9 `*Provider` classes (`UserProvider`, `TeamProvider`, `MembershipProvider`, `ChannelProvider`, `PostProvider`, `MessageProvider`, `CommentProvider`, `DirectMessageProvider`, `PrivateSessionProvider`) are strictly **read-only data access helpers**:
-  - Expose `Optional<Cache*> findById(Long id)` (plus `MembershipProvider.findByUserAndTeam(userId, teamId)` backed by Redis key `USER_TEAM_MBS`) and static `toCache*(Entity)` mappers.
-  - Zero `has*()` methods, zero write/delete methods, zero `try/catch` wrapping into custom DB exceptions, and zero duplicate error logging.
-  - `UserProvider.toCacheUser` never caches password hashes in Redis.
+### 1. Pure Read-Only `*Provider` Layer (`service/provider/*`)
+All 9 providers (`UserProvider`, `TeamProvider`, `MembershipProvider`, `ChannelProvider`, `PostProvider`, `MessageProvider`, `CommentProvider`, `DirectMessageProvider`, `PrivateSessionProvider`) are strictly read-through caches:
+- Expose `Optional<Cache*> findById(Long id)`, batch `Map<Long, Cache*> findByIds(Collection<Long> ids)` (single `multiGet` + single SQL `IN` on miss + pipelined cache backfill), `MembershipProvider.findByUserAndTeam(userId, teamId)`, `MembershipProvider.getActiveTeamIdsOfUser(userId)`, and static `toCache*` record builders.
+- Zero `has*()` helpers, zero writes/deletes, zero custom DB exception wrappers.
 
 ### 2. Single Centralized Choke Point (`security/guard/AccessGuard`)
-- Replaced `MessagePolicy`, `CommentPolicy`, and `TeamPermission` with one reusable component `AccessGuard` using the **Guard-that-Returns** pattern:
-  - `requireAuthenticatedUserId(userId)` / `requireActiveCaller(userId)` (`401` missing/unknown, `403` blocked)
-  - `requireActiveTargetUser(targetUserId)` (`400` invalid ID, `404` unknown, `403` blocked)
-  - `requireActiveTeam(teamId)` (`404` missing or `DELETED`)
-  - `requireTeamAccess(userId, teamId)` / `requireTeamMember` / `requireTeamWriter` / `requireTeamAdmin` (`403` for non-members, `PENDING`, `DELETED`, `READER` writes, or non-`OWNER`/`ADMIN`)
-  - `requireChannelAccess(userId, channelId, expectedTeamId, requireWrite)`
-  - `requirePostAccess(userId, postId, expectedTeamId, requireWrite)`
-  - `requireSessionParticipant(userId, sessionId)`
-- Every REST service, `PrivateStorageController`, `PublicStorageController`, and `WebSocketSecurityService` routes access checks through `AccessGuard`.
-- Domain-specific invariants (e.g., author-only message editing, reply target scoping, last-owner leave guard) stay directly inside the target use-case service to preserve **Locality of Behavior (LoB)**.
+Uses the **Guard-that-Returns** pattern so callers reuse verified `Cache*` records without redundant lookups:
+- `requireAuthenticatedUserId`, `requireActiveCaller`, `requireActiveTargetUser`, `requireActiveTeam`.
+- `requireTeamAccess` -> `TeamAccess(CacheTeam, CacheMembership)`, `requireTeamMember`, `requireTeamWriter`, `requireTeamAdmin`.
+- `requireChannelAccess` -> `ChannelAccess(CacheChannel, CacheMembership)`, `requirePostAccess` -> `PostAccess(CachePost, CacheMembership)`.
+- `requireSessionParticipant` -> `CachePrivateSession`.
+- `requireBatchResourceAccess(userId, channelIds, postIds, sessionIds)` -> batch-validates multi-resource private storage downloads in O(1) Redis/SQL round-trips (falling back to `requireTeamMember` only on a mismatched team to return exact `PENDING` vs. non-member `403` messages).
 
-### 3. Semantic Exception & Error Response Contract
-- Replaced `BusinessLogicException` and `DatabaseException` with `AppException` + `ErrorCode`:
-  - `VALIDATION_ERROR` (`400`), `UNAUTHORIZED` (`401`), `FORBIDDEN` (`403`), `NOT_FOUND` (`404`), `CONFLICT` (`409`), `PAYLOAD_TOO_LARGE` (`413`), `INTERNAL_ERROR` (`500`).
-- `ErrorResponse` carries `{ error, message, traceId }` populated from SLF4J MDC (`MDCLogFilter`).
-- Input-shape checks use Jakarta Bean Validation (`@Valid`) on request DTOs; `GlobalExceptionHandler` maps validation and binding errors to `400 VALIDATION_ERROR`, `DataIntegrityViolationException` to `409 CONFLICT`, and `DataAccessException` to `500 INTERNAL_ERROR`.
+### 3. Semantic Exception & Error Contract
+`AppException` + `ErrorCode` (`VALIDATION_ERROR` `400`, `UNAUTHORIZED` `401`, `FORBIDDEN` `403`, `NOT_FOUND` `404`, `CONFLICT` `409`, `PAYLOAD_TOO_LARGE` `413`, `INTERNAL_ERROR` `500`) handled centrally by `GlobalExceptionHandler` returning `ErrorResponse(error, message, traceId)`.
 
-### 4. 3-State Membership Lifecycle (`ACTIVE`, `PENDING`, `DELETED`) & `TeamType` (`PUBLIC`, `PRIVATE`)
-- Added `status` (`ACTIVE` | `PENDING` | `DELETED`, default `ACTIVE`), `updated_at`, and composite index `idx_membership_team_status (team_id, status)` to `membership`.
-- Standardized `team.type` to `TeamType` (`PUBLIC` | `PRIVATE`).
-- **Self-Service Join (`POST /api/v1/teams/{teamId}/memberships/join`):** `PUBLIC` team -> immediately `ACTIVE` (`MEMBER`); `PRIVATE` team -> `PENDING` (`MEMBER`).
-- **Strict `PENDING` Enforcement:** `AccessGuard.requireTeamAccess` immediately rejects `PENDING` (and `DELETED`) memberships with `403 Forbidden` across all team resources (single `GET /teams/{teamId}`, channels, messages, posts, comments, events, emojis, memberships, storage, and WebSocket). Bulk `GET /api/v1/teams?teamIds=...` silently filters out `PENDING` teams.
-- **Approval (`GET /pending`, `PUT /{membershipId}/approve`):** Strictly restricted via `AccessGuard.requireTeamAdmin` to `ACTIVE` `ADMIN` or `OWNER` of that exact team (`PENDING -> ACTIVE`).
-- **Soft Delete & Unique-Key Reactivation:** Deleting a membership or deleting a team marks rows `status = 'DELETED'` instead of hard-deleting. When a previously `DELETED` user re-joins or is re-added by an admin, the existing row under `UNIQUE(user_id, team_id)` is reactivated in-place (`DELETED -> ACTIVE` or `PENDING`) with the same `membershipId`.
-
----
+### 4. 3-State Membership, Simplified Redis Sets & Lua Invite Tickets
+- **Membership Entity & Redis Model:** `membership` enforces `uk_membership_user_team (user_id, team_id)` and `idx_membership_team_status (team_id, status)`. In Redis (`MembershipRedisStore`), entity records live solely at `USER_TEAM_MBS` (`peacockxt:mbs:u:{userId}:t:{teamId}`); `MBS_IN_TEAMS` (`peacockxt:teams:{teamId}:mbs`) stores **active `userId` strings**, and `USER_MBS` (`peacockxt:user:{userId}:mbs`) stores **active `teamId` strings** guarded atomically by `RedisLuaScripts.SET_ADD_IF_EXISTS` and `SET_REPLACE_ATOMIC` (`MBS_INFO` does not exist).
+- **Soft-Delete & In-Place Reactivation:** Leaving, kicking, rejecting, or team deletion transitions `status -> DELETED`. Re-joining or re-adding reuses the existing `(userId, teamId)` row in-place, preserving `membershipId` without violating `uk_membership_user_team`.
+- **Team Invite Links (`POST /teams/{id}/invites`, `GET /invites/{code}`, `POST /invites/{code}/accept`, `DELETE /teams/{id}/invites/{code}`):**
+  - Stored in fail-closed `TicketRedisStore` (`RedisKey.TEAM_INVITE_TICKET`, TTL `5m..7d`, default `24h`, optional `maxUses` `1..1000`, 9-byte `SecureRandom` Base64URL code).
+  - `CacheInviteTicket` annotates `teamId` and `createdBy` with `@JsonFormat(shape = JsonFormat.Shape.STRING)` so Lua `cjson` never corrupts 64-bit Snowflakes.
+  - `acceptInvite` verifies the caller is not already `ACTIVE` **before** atomically decrementing/deleting the ticket via `RedisLuaScripts.CONSUME_INVITE_TICKET` (`KEEPTTL`), joining directly as `ACTIVE` even for `PRIVATE` teams.
 
 ## Invariants
 
 - Never reintroduce `has*()` or write methods into `*Provider` classes.
-- Never bypass `AccessGuard` with client-supplied `X-Membership-Id` or `X-User-Role`.
-- Active roster & user membership Redis sets (`MBS_IN_TEAMS`, `USER_MBS`) must contain **only** `ACTIVE` membership IDs; `PENDING` and `DELETED` records must never be added to those sets.
-
-## Consequences
-
-- **Pros:** Adding or modifying membership lifecycle rules now touches a single choke point (`AccessGuard`); clean semantic HTTP status codes for BFF/Frontend; zero over-fragmented policy classes; full IDOR & RBAC protection across REST, Storage, and WebSocket.
-- **Cons:** Existing MySQL volumes require a one-time `ALTER TABLE membership` migration adding `status` and `updated_at`.
+- Never trust client-supplied `X-Membership-Id` or `X-User-Role`; always resolve membership via `AccessGuard`.
+- `MBS_IN_TEAMS` (userIds) and `USER_MBS` (teamIds) **must** contain exclusively `ACTIVE` memberships — never `PENDING` or `DELETED`.
+- `acceptInvite` **must** verify caller is not already `ACTIVE` before invoking `CONSUME_INVITE_TICKET` so existing members cannot burn limited-use invite tokens.

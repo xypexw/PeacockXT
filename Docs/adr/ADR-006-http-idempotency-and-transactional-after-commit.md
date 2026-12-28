@@ -1,45 +1,55 @@
-# ADR-006: HTTP Idempotency & After-Commit Side-Effect Discipline
+# ADR-006: HTTP Idempotency (`IK_LOG`) & After-Commit Side-Effect Discipline
 
-- **Status:** Accepted
-- **Date:** 2026-11-28
-- **Components:** `annotation/Idempotent.java`, `configuration/WebMvcConfig.java`, `filter/rest/IdempotencyInterceptor.java`, `service/*/*Service.java`
+- **Status:** Accepted *(Updated 2026-12-28: Migrated `IK::` key to `RedisKey.IK_LOG` inside centralized fail-closed `TicketRedisStore`)*
+- **Date:** 2026-11-28 (Updated 2026-12-28)
+- **Components:** `annotation/Idempotent.java`, `configuration/WebMvcConfig.java`, `filter/rest/IdempotencyInterceptor.java`, `infrastructure/cache/TicketRedisStore.java`, `infrastructure/constants/RedisKey.java`, `service/*/*Service.java`
 
 ---
 
 ## Context
 
-Mobile and web clients retry timed-out POST/PUT/DELETE requests (creating channels, sending messages, creating posts/teams/events). Without server-side idempotency, retries produce duplicate Snowflake-keyed records and duplicate WebSocket broadcasts. Additionally, mutating Redis or publishing RabbitMQ events *before* MySQL commits leads to phantom cache entries and phantom realtime notifications whenever a transaction rolls back.
+Web and mobile clients retry POST/PUT/DELETE mutations after network timeouts or gateway disconnects. Without server-side idempotency, retries mint duplicate Snowflake-keyed records and emit duplicate WebSocket events. Equally, mutating Redis or publishing to RabbitMQ *before* MySQL commits causes phantom cache entries and false realtime pushes whenever a transaction rolls back.
+
+## Idempotency State Machine (`RedisKey.IK_LOG`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> ABSENT : No key in Redis
+    ABSENT --> STARTED : preHandle() SETNX IK_LOG key = STARTED (TTL 24h)
+    STARTED --> STARTED : Concurrent duplicate request -> 409 Conflict
+    STARTED --> ABSENT : afterCompletion() ex != null OR status >= 400 -> DEL key
+    STARTED --> COMMITTED_STATUS : afterCompletion() status < 400 -> SET HTTP status (TTL 24h)
+    COMMITTED_STATUS --> COMMITTED_STATUS : Retry within 24h -> Short-circuit & replay cached HTTP status
+    COMMITTED_STATUS --> ABSENT : 24h TTL expires
+```
 
 ## Decision
 
-### 1. Declarative REST Idempotency (`@Idempotent` + `IdempotencyInterceptor`)
-- Registered on `/api/**` in `WebMvcConfig`.
-- Activates **only** on controller handler methods annotated with `@Idempotent` (read endpoints are unaffected).
-- **Required Headers:** `X-Idempotency-Key` and `X-User-Id` (returns HTTP `400 Bad Request` if either is missing/blank).
-- **Redis Key Pattern:** `IK::{userId}::{method}::{requestURI}::{idempotencyKey}` stored in `StringRedisTemplate` with TTL `24 hours` (includes HTTP method so `POST`, `PUT`, and `DELETE` sharing the same URI and key never collide).
-- **State Machine:**
-  1. `preHandle`: Atomically executes `SETNX` (`setIfAbsent`) with value `"STARTED"` and 24h TTL.
-  2. If key already exists:
-     - Value is `"STARTED"` -> returns HTTP `409 Conflict` (`"Request is already in progress"`).
-     - Value is a numeric HTTP status code (e.g. `"201"`, `"200"`, `"204"`) -> short-circuits and replays that exact HTTP status code without re-executing the controller.
-  3. `afterCompletion`:
-     - If `ex != null` or `response.getStatus() >= 400` -> **deletes** the key from Redis so the client may safely retry after transient errors.
-     - Otherwise -> overwrites key with `String.valueOf(response.getStatus())` and 24h TTL.
+### 1. Declarative REST Idempotency (`@Idempotent` + `IdempotencyInterceptor` + `TicketRedisStore`)
+- Registered on `/api/**` in `WebMvcConfig`; activates **only** when the controller handler method carries `@Idempotent`.
+- **Required Headers:** `X-Idempotency-Key` and `X-User-Id` (returns HTTP `400 Bad Request` immediately if either is absent or blank).
+- **Standardized Key Pattern (`RedisKey.IK_LOG`):** `peacockxt:ik:{userId}:{method}:{requestURI}:{idempotencyKey}` with TTL **24 hours**. Including `{method}` prevents collisions between `POST`, `PUT`, and `DELETE` sharing the same URI and key.
+- **Fail-Closed Execution (`TicketRedisStore`):** `IdempotencyInterceptor` delegates exclusively to `TicketRedisStore`:
+  - `buildIdempotencyKey(userId, method, url, idempotencyKey)`
+  - `acquireIdempotencyLock(ikKey, "STARTED")` -> atomic `SETNX` returning null-safe primitive `boolean` (`Boolean.TRUE.equals(...)`).
+  - `findIdempotencyStatus(ikKey)` -> differentiates `"STARTED"` (`409 Conflict`) from numeric status replay (e.g., `200`, `201`, `204`).
+  - `saveIdempotencyStatus(ikKey, finalStatus)` / `deleteIdempotencyLog(ikKey)` in `afterCompletion`.
+- Because `TicketRedisStore` intentionally bypasses `RedisOperationGuard`, a Redis outage fails `@Idempotent` writes fast rather than silently permitting duplicate mutations.
 
 ### 2. After-Commit Side-Effect Discipline
-Every transactional write service follows the same execution order:
-1. Validate input shape via `@Valid` Bean Validation at the controller boundary, then enforce authorization & lifecycle preconditions via `AccessGuard` and local service invariants.
-2. Persist changes to MySQL (`*Repository.save(...)`).
-3. Call `localEventDispatcher.dispatchToRabbitMQ(...)` (which internally registers an `afterCommit()` hook when a transaction is active).
-4. Register `TransactionSynchronizationManager.registerSynchronization(afterCommit -> ...)` to update or invalidate Redis via `*RedisDao`.
+Every `@Transactional` write service executes in a strict four-phase sequence:
+1. **Validate & Authorize:** `@Valid` Bean Validation at controller boundary -> `AccessGuard` RBAC/ABAC/lifecycle checks -> local domain invariants.
+2. **Persist to MySQL:** `repository.save(...)` / bulk `@Modifying` update.
+3. **Schedule Realtime Event:** `localEventDispatcher.dispatchToRabbitMQ(...)` (registers `TransactionSynchronization.afterCommit()`).
+4. **Schedule Cache Sync:** `TransactionSynchronizationManager.registerSynchronization(afterCommit -> ...)` invoking `*RedisStore` (`cache*` / `evict*` / Lua index updates).
 
 ## Invariants
 
-- Most `@Idempotent` endpoints return status-only payloads; endpoints returning a JSON body (such as `POST /memberships`, `POST /memberships/join`, `PUT /memberships/{id}/approve`) only replay the cached HTTP status code on duplicate idempotent replays (not the original body).
-- Never mutate Redis or publish RabbitMQ messages eagerly inside a `@Transactional` method before commit.
-- Cache updates on `Update*` services prefer **invalidation (`DEL`)** over overwriting, avoiding race conditions between concurrent updates (`UpdateTeamService` is the exception that writes `saveTeamInfo` after commit).
+- On duplicate idempotent replays of `2xx` responses, `IdempotencyInterceptor` replays the cached HTTP status code only (empty body). Clients consuming JSON creation responses (`POST /memberships`, `POST /invites`, `PUT /users/me`, etc.) must handle status-only replay responses cleanly.
+- Never execute `*RedisStore` mutations or `rabbitTemplate.convertAndSend` eagerly before MySQL commits inside `@Transactional`.
+- `Update*` services prefer **cache eviction (`DEL`)** over blind overwrite to eliminate concurrent write-reorder races (`UpdateTeamService` updates `TEAM_INFO` and evicts `TEAM_SEARCH_NAME` for both old and new normalized names after commit).
 
 ## Consequences
 
-- **Pros:** Safe client retries on network timeouts, zero duplicate message/post/channel creation, no phantom events or poisoned caches on DB rollback.
-- **Cons:** `IdempotencyInterceptor` calls `StringRedisTemplate` directly (not via `RedisOperationGuard`); if Redis is unavailable, `@Idempotent` write endpoints will fail fast rather than silently bypassing deduplication.
+- **Pros:** Safe client retries on timeouts, zero duplicate records/broadcasts, zero cache or event pollution on rollback, and centralized keyspace governance under `RedisKey.IK_LOG` + `TicketRedisStore`.
+- **Cons:** `@Idempotent` endpoints require Redis availability (intentional fail-closed safety trade-off).

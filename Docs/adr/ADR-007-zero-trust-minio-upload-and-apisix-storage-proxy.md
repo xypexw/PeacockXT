@@ -1,57 +1,81 @@
 # ADR-007: Zero-Trust MinIO Direct Upload, Authenticated Webhook & APISIX Storage Proxy
 
-- **Status:** Accepted
-- **Date:** 2026-11-29
-- **Components:** `dto/response/UploadPolicyResponse.java`, `infrastructure/storage/PublicStorageUploader.java`, `infrastructure/storage/PrivateStorageUploader.java`, `controller/PublicStorageController.java`, `controller/PrivateStorageController.java`, `controller/MinioWebhookController.java`, `service/storage/MinioWebhookService.java`, `configuration/MinioConfig.java`, `Sparkle/deployment/apisix/apisix.yaml`, `Sparkle/deployment/docker-compose.yml`
+- **Status:** Accepted *(Updated 2026-12-28: Extracted `PublicStorageService`/`PrivateStorageService`, consolidated `CacheUploadTicket` + `UPLOAD_TICKET_COMMITTED` into `TicketRedisStore`, added batch download authorization via `AccessGuard.requireBatchResourceAccess`)*
+- **Date:** 2026-11-29 (Updated 2026-12-28)
+- **Components:** `controller/PublicStorageController.java`, `controller/PrivateStorageController.java`, `controller/MinioWebhookController.java`, `service/storage/PublicStorageService.java`, `service/storage/PrivateStorageService.java`, `service/storage/MinioWebhookService.java`, `infrastructure/storage/PublicStorageUploader.java`, `infrastructure/storage/PrivateStorageUploader.java`, `infrastructure/cache/TicketRedisStore.java`, `infrastructure/cache/models/CacheUploadTicket.java`, `configuration/MinioConfig.java`
 
 ---
 
 ## Context
 
-Direct-to-object-storage uploads offload large binary payloads from Spring Boot and APISIX. However, exposing presigned upload/download/delete endpoints naively introduces severe security and reliability bugs:
-1. Letting clients supply arbitrary `objectName`s or invoke persistence endpoints (`POST /api/auth/setting-avatar`, `POST /api/v1/teams/{teamId}/emojis`) allows overwriting system assets, spoofing nonexistent files, or deleting other users' objects (`delete-url`).
-2. Routing `/api/*` directly through APISIX bypasses BFF authorization headers (`X-User-Role`, `X-Membership-Id`).
-3. Signing MinIO URLs with internal container hostnames (`http://minio:9000`) causes external clients (and Cloudflare quick tunnels) to either fail DNS resolution or hit `SignatureDoesNotMatch` when the `Host` header changes across reverse proxies.
-4. Accepting unauthenticated MinIO webhooks with an open `default -> deleteObject` branch risks deleting seeded public assets and opens `/api/minio/webhook` to forged payloads.
+Direct client-to-MinIO uploads keep large binary streams off Spring Boot and APISIX worker pools. However, trusting client-supplied `objectKey`s, letting clients invoke avatar/emoji DB persistence directly, signing internal container URLs (`http://minio:9000`), or accepting unauthenticated MinIO webhooks introduces object-overwrite IDOR, phantom DB links, `SignatureDoesNotMatch` proxy failures, and unauthorized file deletion risks.
 
----
+## Zero-Trust Upload, Idempotent Webhook & Compensation Sequence
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant SVC as Public/PrivateStorageService
+    participant AG as AccessGuard
+    participant TS as TicketRedisStore
+    participant MINIO as MinIO (via APISIX S3 V4 Proxy)
+    participant WH as MinioWebhookController & Service
+    participant DOM as Target Domain Service + MySQL
+
+    C->>SVC: POST /api/v1/{public,private}-storage/upload-policy (X-User-Id)
+    SVC->>AG: Verify active caller + team/channel/post/session write access (+ replyToId scope)
+    SVC->>TS: saveUploadTicket(CacheUploadTicket, 35m public / 15m private)
+    SVC-->>C: UploadPolicyResponse{ uploadUrl, fields (exact key, Content-Type, x-amz-meta-ticket, x-amz-meta-type, size range) }
+
+    C->>MINIO: POST multipart/form-data (fields verbatim + binary file)
+    MINIO-->>C: 204 No Content
+    MINIO->>WH: POST /api/minio/webhook (Authorization: Bearer <MINIO_WEBHOOK_SECRET>)
+    WH->>WH: Constant-time MessageDigest.isEqual() secret verification
+    WH->>TS: consumeUploadTicket(ticketId) via atomic GETDEL
+
+    alt Ticket Found & Matches (bucket, objectKey, type)
+        WH->>TS: markUploadCommitted(ticketId, "{bucket}/{objectKey}", 24h)
+        WH->>DOM: Dispatch (Avatar / Emoji / Message / DM / Comment)
+        alt Domain Persistence Succeeds
+            DOM-->>WH: Committed + Realtime Event Emitted
+            WH-->>MINIO: 200 OK ("Received")
+        else Domain Persistence Throws
+            WH->>TS: unmarkUploadCommitted(ticketId)
+            WH->>MINIO: Compensation removeObject(bucket, objectKey)
+            WH-->>MINIO: 200 OK ("Received")
+        end
+    else Ticket Missing (Duplicate Retry or Forged Upload)
+        WH->>TS: findCommittedUploadObject(ticketId)
+        alt Committed Marker Matches "{bucket}/{objectKey}"
+            WH-->>MINIO: 200 OK (Idempotent Ignore — Keep Valid Object)
+        else Uncommitted / Tampered / Expired
+            WH->>MINIO: Compensation removeObject(bucket, objectKey)
+            WH-->>MINIO: 200 OK ("Received")
+        end
+    end
+```
 
 ## Decision
 
-### 1. Zero-Trust Server-Issued Keys + Redis Upload Tickets
-- Clients **never** specify raw storage paths (`objectKey`) or trigger DB writes directly for uploaded assets.
-- `POST /api/v1/public-storage/upload-policy` and `POST /api/v1/private-storage/upload-policy` verify identity (`X-User-Id`) and active team/channel/post/session write permissions centrally via `AccessGuard` (`requireActiveCaller`, `requireTeamWriter`, `requireChannelAccess`, `requirePostAccess`, `requireSessionParticipant`), generate a random `ticketId` (UUID) and scoped `objectKey`, and store a single-use JSON ticket in `RedisKey.UPLOAD_TICKET` (`peacockxt:upload:ticket:{ticketId}`).
-- Both `PublicStorageUploader` and `PrivateStorageUploader` return a standard S3 **`UploadPolicyResponse(uploadUrl, fields)`** DTO — separating the target endpoint (`uploadUrl`) from the signed S3 `PostPolicy` form fields (`fields`) so clients can submit every entry in `fields` verbatim as `multipart/form-data` without triggering MinIO `403 Extra input fields`.
-- Both uploaders enforce **exact equality** conditions in `PostPolicy`:
-  - `key` (`avatars/{userId}/{uuid}.webp`, `emojis/{teamId}/{uuid}.webp`, `channels/{channelId}/{uuid}_{safeFileName}`, `sessions/{sessionId}/{uuid}_{safeFileName}`, or `posts/{postId}/{uuid}_{safeFileName}`)
-  - `Content-Type` (strictly `image/webp` for public bucket; strict MIME syntax regex `type/subtype`, leading-semicolon stripping at index `>= 0`, and XSS/XML/`+xml` denylist for private bucket)
-  - `x-amz-meta-type` (`USER_AVATAR`, `SERVER_EMOJI`, `MESSAGE_FILE`, `DM_FILE`, `COMMENT_FILE`)
-  - `x-amz-meta-ticket` (`ticketId`)
-  - `content-length-range` (`5 MB` avatar, `1 MB` emoji, `50 MB` private attachment)
-- `PrivateStorageController` validates `replyToId` upfront for `MESSAGE_FILE` (same channel via `MessageProvider`), `DM_FILE` (same session, non-deleted via `DirectMessageProvider`), and `COMMENT_FILE` (same post, non-deleted via `CommentProvider`) to close file-upload IDOR bypasses, and collapses consecutive dots (`\.{2,}` -> `.`) in `sanitizeFileName` so benign names like `draft..final.pdf` pass download path checks cleanly.
-- `PublicStorageUploader.getDownloadUrl` strips all leading slashes (`^/+`) and rejects blank, `..`, `\`, slash-only (`///`), and internal double-slash (`//`) paths.
-- **Public Bucket REST Write Removal:** `POST /api/auth/setting-avatar` (`AuthController`), `POST /api/v1/teams/{teamId}/emojis` (`EmojiController`), and both `GET /delete-url` endpoints are removed. Only MinIO webhooks commit uploads; backend services delete superseded/deleted objects internally via `PublicStorageUploader.deleteObject(...)`.
+### 1. Thin Storage Controllers + Server-Issued Scoped Keys (`PublicStorageService` / `PrivateStorageService`)
+- Clients never choose raw storage paths or trigger DB persistence directly for uploaded files.
+- `PublicStorageService` and `PrivateStorageService` enforce `AccessGuard` write permissions, sanitize filenames (`sanitizeFileName` collapses `\.{2,}` -> `.`, strips path separators, caps at `80` chars), validate `replyToId` upfront for `MESSAGE_FILE` / `DM_FILE` / `COMMENT_FILE`, mint a UUID `ticketId` and scoped `objectKey`, and persist a `CacheUploadTicket` record into fail-closed `TicketRedisStore`:
+  - **Public (`35m` TTL, `image/webp` only):** `USER_AVATAR` (`avatars/{userId}/{uuid}.webp`, max `5 MB`), `SERVER_EMOJI` (`emojis/{teamId}/{uuid}.webp`, max `1 MB`, pre-checks active duplicate name).
+  - **Private (`15m` TTL, max `50 MB`, strict MIME regex + XSS/XML/`+xml` denylist):** `MESSAGE_FILE` (`channels/{channelId}/{uuid}_{safeFileName}`), `DM_FILE` (`sessions/{sessionId}/{uuid}_{safeFileName}`), `COMMENT_FILE` (`posts/{postId}/{uuid}_{safeFileName}`).
+- Both uploaders return `UploadPolicyResponse(uploadUrl, fields)` so clients send all signed S3 `PostPolicy` fields verbatim without triggering MinIO `403 Extra input fields`.
+- **Batch Private Downloads (`POST /api/v1/private-storage/batch-download-urls`):** Deduplicates keys, enforces `MAX_BATCH_LIMIT = 100` (`413 PAYLOAD_TOO_LARGE`), rejects path traversal (`..`, `\`, leading `/`), parses scope prefixes (`channels/`, `posts/`, `sessions/`), and authorizes all resources in a single batch via `AccessGuard.requireBatchResourceAccess` (zero N+1 queries).
 
-### 2. Authenticated Webhook Commit, Idempotent Retry & Compensation Cleanup
-- MinIO sends `MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_backend_api="Bearer ${MINIO_WEBHOOK_SECRET}"` on `s3:ObjectCreated:*` events to internal `http://peacock-app:8080/api/minio/webhook`.
-- `MinioWebhookController` verifies the `Authorization` header with constant-time `MessageDigest.isEqual(...)` (returning `401 Unauthorized` otherwise).
-- `MinioWebhookService`:
-  - Gracefully skips records with malformed percent-encoding in `s3.object.key` (catching `IllegalArgumentException` from `URLDecoder.decode`) instead of failing the batch with HTTP `500`.
-  - Atomically consumes `UPLOAD_TICKET` via `getAndDelete`, verifies `(bucket, objectKey, type)` equality (case-insensitive metadata extraction), and records a 24-hour committed marker (`{UPLOAD_TICKET_KEY}:committed = "{bucket}/{objectKey}"`) **before** dispatching to domain services (`AvatarService`, `EmojiService`, `CreateMessageService`, `CreateDirectMessageService`, `CreateCommentService`).
-  - **Idempotent At-Least-Once Retries:** If a duplicate/retried webhook arrives after `GETDEL` consumed the ticket, `MinioWebhookService` checks `{UPLOAD_TICKET_KEY}:committed`; if it matches `"{bucket}/{objectKey}"`, the duplicate delivery is safely ignored without deleting the committed MinIO object.
-  - **Compensation Cleanup:** If a ticket is missing/tampered (and not committed) or downstream persistence throws (after rolling back the committed marker), `MinioWebhookService` deletes the MinIO object.
-- `minio-init` seeds `/seeds/public_bucket` **before** calling `mc event add` on both `peacock-bucket-public` and `peacock-bucket-private`.
+### 2. Authenticated Idempotent Webhook & Compensation (`MinioWebhookController` + `MinioWebhookService`)
+- `MinioWebhookController` validates `Authorization: Bearer <minio.webhook-secret>` using constant-time `MessageDigest.isEqual(...)` (`401 Unauthorized` on mismatch).
+- `MinioWebhookService` skips non-`s3:ObjectCreated:*` events, unmanaged buckets, malformed percent-encoded keys (`IllegalArgumentException` caught safely), and ticketless root-level seeded public files (`!objectKey.contains("/")`).
+- Uses `TicketRedisStore.consumeUploadTicket` (atomic `GETDEL`) plus `RedisKey.UPLOAD_TICKET_COMMITTED` (`peacockxt:upload:ticket:%s:committed`, TTL `24h`) to make at-least-once MinIO retries idempotent while deleting tampered, expired, or failed-persistence objects.
 
-### 3. APISIX Hardening & S3 Signature V4 Proxy (`apisix.yaml`)
-- **Route 0 (`deny-internal-route`, priority 100):** Blocks `/api/minio/*`, `/actuator/*`, `/swagger-ui/*`, `/v3/api-docs/*` with `403`.
-- **Route 4 (`protected-app-route`, priority 4):** Replaces `/api/*` with strict whitelist `/api/v1/public-storage/*`, `/api/v1/private-storage/*`, `/api/v1/ws-ticket`, and strips `X-User-Role`.
-- **Routes 5 & 6 (`minio-public-bucket-route`, `minio-private-bucket-route`, priority 6):** Proxy `/peacock-bucket-public/*` and `/peacock-bucket-private/*` (allowing only `GET`, `HEAD`, `POST`, `OPTIONS`; blocking `PUT`, `DELETE`) to `minio-upstream` (`pass_host: rewrite`, `upstream_host: minio:9000`).
-- `MinioConfig` pins `.region("us-east-1")` so all presigned URLs and PostPolicies sign offline with zero HTTP calls, and `minio.public-base-url` (empty by default for relative `/peacock-bucket-...` paths) works across both localhost and Cloudflare tunnels.
-
----
+### 3. APISIX Hardening & Offline S3 V4 Signing
+- `MinioConfig` pins `.region("us-east-1")` so presigned URLs and `PostPolicy` signatures generate offline with zero network calls; empty default `minio.public-base-url` produces relative `/peacock-bucket-*` URLs compatible with localhost and Cloudflare tunnels.
+- APISIX (`apisix.yaml`) blocks `/api/minio/*`, `/actuator/*`, `/swagger-ui/*`, `/v3/api-docs/*` externally (`403`) and proxies `/peacock-bucket-public/*` and `/peacock-bucket-private/*` (`GET`/`HEAD`/`POST`/`OPTIONS` only; blocks `PUT`/`DELETE`) with `upstream_host: minio:9000`.
 
 ## Invariants
 
-- Never expose `/api/minio/*` or MinIO ports `9000`/`9001` directly outside Docker host loopback.
-- Always require `getDownloadUrl` and `batch-download-urls` in `PrivateStorageController` to enforce channel/session/post read permissions via `AccessGuard` against `X-User-Id` (`X-Membership-Id` is optional/ignored; `MAX_BATCH_LIMIT = 100`).
-- Never re-enable arbitrary client `objectKey` updates or client-side `delete-url` endpoints.
+- Never expose `/api/minio/*` or MinIO ports `9000`/`9001` outside the private network.
+- Always authorize private downloads (single and batch) via `AccessGuard.requireBatchResourceAccess` against `X-User-Id`.
+- Never re-enable arbitrary client `objectKey` mutation endpoints or client-facing `delete-url` endpoints.

@@ -1,50 +1,59 @@
-# ADR-004: Cold-Cache Poisoning Protection & Tombstone vs. Soft-Delete Semantics
+# ADR-004: Cold-Cache Poisoning Protection & Deletion Semantics
 
-- **Status:** Accepted
-- **Date:** 2026-11-28
-- **Components:** `infrastructure/cache/*RedisDao.java`, `service/*/Delete*Service.java`, `service/*/Read*Service.java`, `repository/implementation/*Repository.java`
+- **Status:** Accepted *(Updated 2026-12-28: Centralized `RedisLuaScripts` across ZSET and Membership SET stores; Emoji write switched to evict-then-rewarm)*
+- **Date:** 2026-11-28 (Updated 2026-12-28)
+- **Components:** `infrastructure/cache/RedisLuaScripts.java`, `infrastructure/cache/*RedisStore.java`, `service/*/Delete*Service.java`, `service/*/Read*Service.java`, `service/storage/EmojiService.java`, `repository/implementation/*Repository.java`
 
 ---
 
 ## Context
 
-1. **Cold-Cache Poisoning:** Because Read Services treat any non-empty Redis index (`!ids.isEmpty()`) as a cache hit and skip MySQL, blindly executing `ZADD` on a write when an index key is cold (expired, evicted, or never read) creates a 1-element ZSET containing only the newest ID. Subsequent page-1 reads then return only that 1 item, hiding all historical records stored in MySQL.
-2. **Bounded Index Memory:** Unbounded ZSETs grow forever in Redis memory.
-3. **Deletion Semantics:** Chat timelines require visible deletion placeholders ("Message has been deleted") so conversation flow and reply threads remain intact, whereas structural/catalog entities (channels, posts, comments, events, emojis, teams) should disappear from listings once deleted.
+1. **Cold-Cache Poisoning:** Because Read Services treat any non-empty Redis index (`!ids.isEmpty()`) as a cache hit and skip MySQL, blindly executing `ZADD` or `SADD` on a write when an index key is cold (evicted, expired, or never hydrated) creates a 1-element partial index. Subsequent reads then return only that 1 record and hide all historical MySQL records until expiry.
+2. **Bounded Index Memory:** Without trimming, high-traffic chat ZSETs grow unbounded in Redis RAM.
+3. **Divergent Deletion Semantics:** Chat timelines (`Message`, `DirectMessage`) must preserve conversation structure and reply anchors via visible placeholders ("Message has been deleted"), whereas structural/catalog entities (`Channel`, `Post`, `Comment`, `Event`, `CustomEmoji`, `Team`, `Membership`) must vanish from active listings once deleted.
+
+## Cold-Cache Guard & Deletion Decision Flow
+
+```mermaid
+flowchart TD
+    WRITE["Transactional Write Committed (afterCommit)"] --> KIND{"Index Structure Type?"}
+
+    KIND -->|"7 ZSET Stores (Msg, DM, Channel, Post, Comment, Event, Inbox)"| ZLUA["RedisLuaScripts.ZSET_ADD_IF_EXISTS"]
+    ZLUA --> ZEX{"EXISTS KEYS[1] == 1?"}
+    ZEX -->|"Yes (Warm Index)"| ZADD["ZADD 0 %019d + ZREMRANGEBYRANK 0 -(MAX+1) + EXPIRE jitteredTTL"]
+    ZEX -->|"No (Cold Index)"| ZNOOP["Return 0 (No-Op) -> Next Page-1 Read Hydrates Full Top-N From MySQL"]
+
+    KIND -->|"Membership SET Stores (MBS_IN_TEAMS, USER_MBS)"| SLUA["RedisLuaScripts.SET_ADD_IF_EXISTS"]
+    SLUA --> SEX{"EXISTS KEYS[1] == 1?"}
+    SEX -->|"Yes (Warm Set)"| SADD["SADD member + EXPIRE jitteredTTL"]
+    SEX -->|"No (Cold Set)"| SNOOP["Return 0 (No-Op) -> Next Read Runs SET_REPLACE_ATOMIC From MySQL"]
+
+    KIND -->|"Team Custom Emoji Hash (TEAM_EMOJIS)"| EEVICT["EmojiService.createEmoji -> evictTeamEmojis(teamId) (DEL hash)"]
+    EEVICT --> EWARM["Next GET /emojis Re-Warms Complete Hash From MySQL"]
+```
 
 ## Decision
 
-### 1. Atomic Cold-Cache Guard (`ADD_IF_EXISTS_SCRIPT`)
-All 7 ZSET DAOs (`MessageRedisDao`, `DirectMessageRedisDao`, `CommentRedisDao`, `PostRedisDao`, `EventRedisDao`, `TeamChannelRedisDao`, `PrivateSessionRedisDao`) execute an atomic Lua script on single-item writes:
-
-```lua
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  redis.call('ZADD', KEYS[1], 0, ARGV[1]);
-  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2]));
-  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]));
-  return 1;
-end;
-return 0;
-```
-
-- **When ZSET is Warm (`EXISTS == 1`):** Atomically inserts the 19-digit zero-padded Snowflake ID with score `0`, trims oldest entries beyond `MAX_INDEX_SIZE` (`ZREMRANGEBYRANK 0 -(MAX_INDEX_SIZE + 1)`), and refreshes TTL with jitter.
-- **When ZSET is Cold (`EXISTS == 0`):** Does **not** create a partial index. The item's detail key (`*_DATA`) is still written; the next `cursorId == null` read misses the ZSET, fetches the full top 300/500 IDs from MySQL (including the newly committed ID), and warms the ZSET atomically in one batch (`save*IndexesBatch`).
-- **ZSET `MAX_INDEX_SIZE` Caps:** `300` (`MessageRedisDao`, `DirectMessageRedisDao`), `500` (`CommentRedisDao`, `PostRedisDao`, `EventRedisDao`, `TeamChannelRedisDao`), `1000` (`PrivateSessionRedisDao`).
+### 1. Centralized Atomic Lua Guards (`RedisLuaScripts`)
+All cold-cache index guards live in `infrastructure/cache/RedisLuaScripts.java` using Java 21 Text Blocks:
+- **`ZSET_ADD_IF_EXISTS` (all 7 ZSET stores):** Atomically checks `EXISTS KEYS[1] == 1`; if warm, inserts `%019d` with score `0`, trims oldest entries via `ZREMRANGEBYRANK 0 -(MAX_INDEX_SIZE + 1)`, and refreshes jittered TTL. If cold, returns `0` without poisoning the index (the entity's detail key is still cached).
+  - `MAX_INDEX_SIZE` caps: **`300`** (`MessageRedisStore`, `DirectMessageRedisStore`), **`500`** (`CommentRedisStore`, `PostRedisStore`, `EventRedisStore`, `TeamChannelRedisStore`), **`1,000`** (`PrivateSessionRedisStore`).
+- **`SET_ADD_IF_EXISTS` (`MembershipRedisStore`):** Atomically guards `MBS_IN_TEAMS` (storing `userId` strings) and `USER_MBS` (storing `teamId` strings) against cold-set poisoning in a single Redis RTT (superseding earlier 2-RTT `hasKey` checks).
+- **`SET_REPLACE_ATOMIC` (`MembershipRedisStore`):** Atomically replaces a membership Set (`DEL` -> chunked `SADD` in slices of `500` to avoid Lua `unpack` stack overflow -> `EXPIRE`) during MySQL cold-hydration.
+- **Emoji Evict-Then-Rewarm (`EmojiService` + `EmojiRedisStore`):** On emoji creation (`EmojiService.createEmoji`), `afterCommit()` calls `emojiRedisStore.evictTeamEmojis(teamId)` (`DEL TEAM_EMOJIS`), eliminating partial-hash races entirely; the next `GET /emojis` hydrates the entire active emoji hash from MySQL.
 
 ### 2. Two Distinct Deletion Models
 
-| Domain Group | Model | MySQL Mutation | Redis Index Mutation | Redis Detail Mutation | Read Behavior |
+| Domain Group | Model | MySQL Mutation | Redis Index Mutation | Redis Detail Mutation | Read & Hydration Behavior |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`Message`, `DirectMessage`** | **Visible Tombstone** | `status = "DELETED"`, `content = "Message has been deleted"` (or `"Message have been deleted"` for DM) | **Keep ID in ZSET** (no `ZREM`) | `DEL` detail key (`deleteMessageData`) | Repository does **not** filter `DELETED`; Read Service hydrates tombstone row from MySQL, caches it, and returns it to preserve timeline & reply references. |
-| **`Channel`, `Post`, `Comment`, `Event`** | **Hidden Soft-Delete** | `status = "DELETED"` (Comment also sets `content = "COMMENT HAS BEEN DELETED"`) | **`ZREM` ID from ZSET** (and cascade-delete child index when deleting Channel/Post/Team) | `DEL` detail key | Repository index queries include `AND status != 'DELETED'`; Read Services also defensively skip `DELETED` rows (`continue`) in response builders. |
-| **`CustomEmoji`** | **Hidden Soft-Delete (Name-Reusable)** | `status = "DELETED"` (on re-create with same `(teamId, emojiName)`, purges & flushes prior `DELETED` row via `findDeletedEmoji` before insert) | `HDEL` field from `TEAM_EMOJIS` hash | Same hash field | `getCustomEmojisByTeamId(teamId, "DEFAULT")` + `getCustomEmojiByTeamIdAndEmojiName` filters `status != 'DELETED'` + builder skips `DELETED`. |
-| **`Team`** | **Hidden Soft-Delete + Cascade** | `status = "DELETED"` + bulk soft-delete memberships (`status = "DELETED"`) | `DEL` team info, channel index, post index, event index, emoji hash, `MBS_INFO`, `USER_TEAM_MBS`, `MBS_IN_TEAMS`, and per-user `USER_MBS` entries | `DEL` team info | `ReadTeamService` skips `DELETED` teams (and filters out `PENDING` memberships on bulk read) and never writes `DELETED` rows back into Redis (prevents cache pollution). |
-| **`Membership`** | **Hidden Soft-Delete + Reactivation** | `status = "DELETED"` (`updated_at = now`); re-joining or admin re-add reuses the existing row under `UNIQUE(user_id, team_id)` (`DELETED -> ACTIVE` or `PENDING`) | `SREM` from active sets `MBS_IN_TEAMS` and `USER_MBS` | `DEL` `MBS_INFO` & `USER_TEAM_MBS` | Repository active-list queries filter `status = 'ACTIVE'`; `AccessGuard` strictly rejects `PENDING` and `DELETED` memberships with `403 Forbidden`. |
+| **`Message`, `DirectMessage`** | **Visible Tombstone** | `status = "DELETED"`, `content = "Message has been deleted"` (or `"Message have been deleted"` for DM) | **Retain ID in ZSET** (no `ZREM`) | `DEL` detail key (`evictMessage` / `evictDirectMessage`) | Cursor queries do **not** filter `DELETED`; Read Services hydrate the tombstone row from MySQL, re-cache it, and render it to keep timelines and reply links coherent. |
+| **`Channel`, `Post`, `Comment`, `Event`** | **Hidden Soft-Delete** | `status = "DELETED"` (`Comment` also sets `content = "COMMENT HAS BEEN DELETED"`) | **`ZREM` ID from ZSET** (plus cascade-delete child index when deleting Channel or Post) | `DEL` detail key | Repository cursor queries filter `status != 'DELETED'`; Read Services defensively skip `DELETED` entries (`continue`). |
+| **`CustomEmoji`** | **Hidden Soft-Delete (Name-Reusable)** | `status = "DELETED"`; recreating same `(teamId, emojiName)` hard-deletes & flushes prior `DELETED` row (`findDeletedByTeamIdAndEmojiName`) before insert | `HDEL` field (`evictEmoji(teamId, emojiName)`) + MinIO object delete | Same hash field | `findByTeamIdAndStatus(teamId, "DEFAULT")` + `findActiveByTeamIdAndEmojiName` exclude `DELETED`; builder skips `DELETED`. |
+| **`Team`** | **Hidden Soft-Delete + Cascade** | `status = "DELETED"` + bulk soft-delete memberships (`status = "DELETED"`) | Evict `TEAM_INFO`, `TEAM_SEARCH_NAME`, `TEAM_CHANNELS`, `TEAM_POST_INDEX`, `TEAM_EVENT_INDEX`, `TEAM_EMOJIS`, `USER_TEAM_MBS`, `MBS_IN_TEAMS`, and `SREM` `teamId` from each member's `USER_MBS` | `DEL TEAM_INFO` & `TEAM_SEARCH_NAME` | `ReadTeamService` excludes `DELETED` teams (and `PENDING` memberships on bulk GET) and never writes `DELETED` rows back into Redis. |
+| **`Membership`** | **Hidden Soft-Delete + In-Place Reactivation** | `status = "DELETED"` (`updated_at = now`); re-joining or admin re-add reactivates the same row under `uk_membership_user_team` (`DELETED -> ACTIVE` or `PENDING`) | `SREM` `userId` from `MBS_IN_TEAMS` and `teamId` from `USER_MBS` | `DEL USER_TEAM_MBS` | Active queries filter `status = 'ACTIVE'`; `AccessGuard` rejects `PENDING` and `DELETED` memberships with `403 Forbidden`. |
 
-## Known Caveats (Documented Current Behavior)
+## Behavioral Nuances & Protection Guarantees
 
-- `MembershipRedisDao` (`addMembershipToTeam` / `addMembershipToUser`) relies on callers (`CreateMembershipService`, `UpdateMembershipService.approveMembership`) checking `hasMembershipIndex*Key` beforehand rather than an atomic Lua script inside the DAO.
-- `EmojiRedisDao.saveEmoji` uses separate `hasKey` + `opsForHash().put` commands instead of Lua.
-- In `ReadCommentService`, reply-target hydration (`getCommentByCommentIdIn`) intentionally does **not** filter `DELETED`, so replies pointing to a deleted parent comment can still display `"COMMENT HAS BEEN DELETED"`.
-- **Tombstone-Resurrection & Duplicate-Delete Protection:** All mutation paths reject updating or re-deleting already-`DELETED` records (`EditMessageService`, `DeleteMessageService`, `UpdateDirectMessageService`, `DeleteDirectMessageService`, `UpdateChannelService`, `DeleteChannelService`, `UpdatePostService`, `DeletePostService`, `UpdateCommentService`, `DeleteCommentService`, `DeleteEventService`, `UpdateTeamService`, `DeleteTeamService`, `UpdateMembershipService`, `DeleteMembershipService`) with `409 Conflict` (or `404 Not Found` on deleted parents), preventing soft-deleted entities from being resurrected or emitting duplicate `DELETE_*` events.
-- Tombstone `content` written by `DeleteMessageService` / `DeleteDirectMessageService` is currently a plain string rather than JSON; clients must check `status === "DELETED"` before parsing JSON message payloads.
+- **Tombstone-Resurrection & Double-Delete Guard:** Every edit and delete service rejects already-`DELETED` entities with `409 Conflict` (or `404 Not Found` if the parent resource is deleted), blocking resurrection and duplicate `DELETE_*` events.
+- **Reply-Target Comment Hydration:** `ReadCommentService` hydrates reply parents via `findAllById` without filtering `DELETED`, so replies to a deleted comment still display `"COMMENT HAS BEEN DELETED"`.
+- **Plain-Text Tombstone Content:** `DeleteMessageService` and `DeleteDirectMessageService` overwrite `content` with a plain string rather than JSON; clients must check `status === "DELETED"` before JSON-parsing message content.
