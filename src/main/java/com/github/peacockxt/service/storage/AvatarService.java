@@ -34,7 +34,7 @@ public class AvatarService {
         userRepository.save(user);
 
         executeAfterCommit(() -> {
-            userSessionRedisDao.deleteUserProfile(userId);
+            userSessionRedisDao.evictUserProfile(userId);
             deleteOldAvatarObject(oldAvatarUrl, objectName);
         });
     }
@@ -48,7 +48,7 @@ public class AvatarService {
         userRepository.save(user);
 
         executeAfterCommit(() -> {
-            userSessionRedisDao.deleteUserProfile(userId);
+            userSessionRedisDao.evictUserProfile(userId);
             deleteOldAvatarObject(oldAvatarUrl, null);
         });
     }

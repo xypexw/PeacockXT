@@ -56,7 +56,7 @@ public class DeleteDirectMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                directMessageRedisDao.deleteMessageData(directMessageId);
+                directMessageRedisDao.evictDirectMessage(directMessageId);
             }
         });
     }

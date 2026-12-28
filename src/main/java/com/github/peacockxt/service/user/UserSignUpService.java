@@ -80,8 +80,8 @@ public class UserSignUpService {
 
         CacheUser cacheUser = UserProvider.toCacheUser(user);
         afterCommit(() -> {
-            userSessionRedisDao.saveUserProfile(userId, cacheUser);
-            userSessionRedisDao.mapUsernameToId(normalizedUsername, userId);
+            userSessionRedisDao.cacheUserProfile(cacheUser);
+            userSessionRedisDao.cacheUsernameMapping(normalizedUsername, userId);
             userSessionRedisDao.saveSessionToken(userId, accessToken);
             userSessionRedisDao.saveRefreshToken(userId, refreshToken);
         });

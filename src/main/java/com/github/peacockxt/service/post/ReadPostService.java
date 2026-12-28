@@ -30,7 +30,7 @@ public class ReadPostService {
     public List<PostResponse> getPosts(Long userId, Long teamId, Long cursorPostId) {
         accessGuard.requireTeamMember(userId, teamId);
 
-        Set<Long> cachedPostIds = postRedisDao.getPostIdsBeforeCursor(teamId, cursorPostId, LIMIT);
+        Set<Long> cachedPostIds = postRedisDao.findPostIdsBefore(teamId, cursorPostId, LIMIT);
         List<Long> postIdsToFetch = (cachedPostIds != null) ? new ArrayList<>(cachedPostIds) : new ArrayList<>();
 
         if (postIdsToFetch.isEmpty()) {
@@ -41,7 +41,7 @@ public class ReadPostService {
                 if (dbIds == null || dbIds.isEmpty()) {
                     return Collections.emptyList();
                 }
-                postRedisDao.savePostIndexes(dbIds, teamId);
+                postRedisDao.cacheTeamPostIndex(teamId, dbIds);
                 postIdsToFetch = dbIds.subList(0, Math.min(dbIds.size(), LIMIT));
             } else {
                 List<Long> dbIds = postRepository.findActivePostIdsByTeamIdBeforeCursor(
@@ -58,7 +58,7 @@ public class ReadPostService {
             return Collections.emptyList();
         }
 
-        List<CachePost> cachedPosts = postRedisDao.getPostsBatch(postIdsToFetch);
+        List<CachePost> cachedPosts = postRedisDao.findPosts(postIdsToFetch);
         Map<Long, CachePost> postMap = new HashMap<>(postIdsToFetch.size());
         if (cachedPosts != null) {
             for (CachePost post : cachedPosts) {
@@ -84,7 +84,7 @@ public class ReadPostService {
                 toCache.add(cachePost);
             }
             if (!toCache.isEmpty()) {
-                postRedisDao.savePostBatch(toCache);
+                postRedisDao.cachePosts(toCache);
             }
         }
 

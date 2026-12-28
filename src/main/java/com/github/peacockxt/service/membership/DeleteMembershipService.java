@@ -90,16 +90,16 @@ public class DeleteMembershipService {
         }
 
         afterCommit(() -> {
-            membershipRedisDao.removeMembershipByUserAndTeamBatch(teamId, userIds);
-            membershipRedisDao.removeTeamFromUsersBatch(teamId, userIds);
-            membershipRedisDao.deleteMembershipIndexTeamKey(teamId);
+            membershipRedisDao.evictMembershipsByTeam(teamId, userIds);
+            membershipRedisDao.removeTeamFromUserIndexes(teamId, userIds);
+            membershipRedisDao.evictTeamMemberIndex(teamId);
         });
     }
 
     private void evictMembershipFromCache(Long teamId, Long userId) {
-        membershipRedisDao.removeMembershipByUserAndTeam(userId, teamId);
-        membershipRedisDao.removeUserFromTeamIndex(userId, teamId);
-        membershipRedisDao.removeTeamFromUserIndex(teamId, userId);
+        membershipRedisDao.evictMembership(userId, teamId);
+        membershipRedisDao.removeTeamMemberFromIndex(teamId, userId);
+        membershipRedisDao.removeUserTeamFromIndex(userId, teamId);
     }
 
     private void afterCommit(Runnable task) {

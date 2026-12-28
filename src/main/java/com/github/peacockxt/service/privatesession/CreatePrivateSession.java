@@ -49,12 +49,12 @@ public class CreatePrivateSession {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                privateSessionRedisDao.addSessionToReceiverIdAndConnectorId(
+                privateSessionRedisDao.indexSessionForParticipants(
                         receiverId,
                         connectorId,
                         privateSession.getId()
                 );
-                privateSessionRedisDao.saveSessionInfo(privateSession.getId(), cacheSession);
+                privateSessionRedisDao.cacheSession(cacheSession);
             }
         });
     }

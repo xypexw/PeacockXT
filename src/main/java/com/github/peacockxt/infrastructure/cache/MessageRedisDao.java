@@ -9,13 +9,18 @@ import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations.TypedTuple;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.formatLexId;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLongSet;
 
 @Component
 @RequiredArgsConstructor
@@ -23,33 +28,15 @@ public class MessageRedisDao {
 
     private static final int MAX_INDEX_SIZE = 300;
 
-    private static final DefaultRedisScript<Long> ADD_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
-            "  redis.call('ZADD', KEYS[1], 0, ARGV[1]); " +
-            "  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2])); " +
-            "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])); " +
-            "  return 1; " +
-            "end; " +
-            "return 0;",
-            Long.class
-    );
-
     private final RedisTemplate<String, CacheMessage> messageRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
-    }
-
-    private static String formatId(Long id) {
-        return String.format("%019d", id);
-    }
-
-    public void saveMessage(Long channelId, CacheMessage message) {
-        if (channelId == null || message == null || message.getMessageId() == null) return;
+    public void cacheMessageAndIndex(Long channelId, CacheMessage message) {
+        if (channelId == null || message == null || message.getMessageId() == null) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             Long messageId = message.getMessageId();
@@ -63,48 +50,56 @@ public class MessageRedisDao {
             String indexKey = RedisKey.CHANNEL_MSG_INDEX.build(channelId);
             Duration indexTtl = addJitter(RedisKey.CHANNEL_MSG_INDEX.getTtl());
             stringRedisTemplate.execute(
-                    ADD_IF_EXISTS_SCRIPT,
-                    Collections.singletonList(indexKey),
-                    formatId(messageId),
+                    RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                    List.of(indexKey),
+                    formatLexId(messageId),
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "saveMessage [MessageId: " + message.getMessageId() + "] for Channel: " + channelId);
+        }, "cacheMessageAndIndex: channelId=" + channelId + ", messageId=" + message.getMessageId());
     }
 
-    public CacheMessage getMessageData(Long messageId) {
-        if (messageId == null) return null;
+    public CacheMessage findMessage(Long messageId) {
+        if (messageId == null) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> messageRedisTemplate.opsForValue().get(RedisKey.MESSAGE_DATA.build(messageId)),
                 null,
-                "getMessageData for MessageId: " + messageId
+                "findMessage: messageId=" + messageId
         );
     }
 
-    public List<CacheMessage> getMessagesBatch(List<Long> messageIds) {
-        if (messageIds == null || messageIds.isEmpty()) return Collections.emptyList();
+    public List<CacheMessage> findMessages(List<Long> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) {
+            return List.of();
+        }
 
         return redisGuard.safeRead(() -> {
-            List<String> keys = messageIds.stream()
-                    .map(RedisKey.MESSAGE_DATA::build)
-                    .collect(Collectors.toList());
-
-            List<CacheMessage> messages = messageRedisTemplate.opsForValue().multiGet(keys);
-            return messages == null ? Collections.emptyList() : messages;
-        }, Collections.emptyList(), "getMessagesBatch for " + messageIds.size() + " messages");
+            var keys = buildKeys(RedisKey.MESSAGE_DATA, messageIds);
+            if (keys.isEmpty()) {
+                return List.of();
+            }
+            var messages = messageRedisTemplate.opsForValue().multiGet(keys);
+            return (messages == null || messages.isEmpty()) ? List.of() : messages;
+        }, List.of(), "findMessages: size=" + messageIds.size());
     }
 
-    public Boolean hasMessageInfo(Long messageId) {
-        if (messageId == null) return false;
-        return redisGuard.safeRead(
+    public boolean existsMessage(Long messageId) {
+        if (messageId == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(redisGuard.safeRead(
                 () -> messageRedisTemplate.hasKey(RedisKey.MESSAGE_DATA.build(messageId)),
                 false,
-                "hasMessageInfo for MessageId: " + messageId
-        );
+                "existsMessage: messageId=" + messageId
+        ));
     }
 
-    public Set<Long> getMessageIdsBeforeCursor(Long channelId, Long cursorMessageId, int limit) {
-        if (channelId == null || limit <= 0) return Collections.emptySet();
+    public Set<Long> findMessageIdsBefore(Long channelId, Long cursorMessageId, int limit) {
+        if (channelId == null || limit <= 0) {
+            return Set.of();
+        }
 
         return redisGuard.safeRead(() -> {
             String indexKey = RedisKey.CHANNEL_MSG_INDEX.build(channelId);
@@ -114,40 +109,41 @@ public class MessageRedisDao {
             } else {
                 raw = stringRedisTemplate.opsForZSet().reverseRangeByLex(
                         indexKey,
-                        Range.leftUnbounded(Range.Bound.exclusive(formatId(cursorMessageId))),
+                        Range.leftUnbounded(Range.Bound.exclusive(formatLexId(cursorMessageId))),
                         Limit.limit().count(limit)
                 );
             }
-            if (raw == null || raw.isEmpty()) return Collections.emptySet();
-            Set<Long> result = new LinkedHashSet<>(raw.size());
-            for (String s : raw) {
-                result.add(Long.parseLong(s));
-            }
-            return result;
-        }, Collections.emptySet(), "getMessageIdsBeforeCursor for Channel: " + channelId);
+            return parseLongSet(raw);
+        }, Set.of(), "findMessageIdsBefore: channelId=" + channelId + ", cursor=" + cursorMessageId);
     }
 
-    public void deleteMessageData(Long messageId) {
-        if (messageId == null) return;
+    public void evictMessage(Long messageId) {
+        if (messageId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> messageRedisTemplate.delete(RedisKey.MESSAGE_DATA.build(messageId)),
-                "deleteMessageData for MessageId: " + messageId
+                "evictMessage: messageId=" + messageId
         );
     }
 
-    public void deleteChannelMsgIndex(Long channelId) {
-        if (channelId == null) return;
+    public void evictChannelMessageIndex(Long channelId) {
+        if (channelId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> stringRedisTemplate.delete(RedisKey.CHANNEL_MSG_INDEX.build(channelId)),
-                "deleteChannelMsgIndex for Channel: " + channelId
+                "evictChannelMessageIndex: channelId=" + channelId
         );
     }
 
-    public void saveMessagesBatch(List<CacheMessage> messages) {
-        if (messages == null || messages.isEmpty()) return;
+    public void cacheMessages(List<CacheMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
-            Map<String, CacheMessage> messageMap = new HashMap<>();
+            var messageMap = HashMap.<String, CacheMessage>newHashMap(messages.size());
             for (CacheMessage message : messages) {
                 if (message != null && message.getMessageId() != null) {
                     messageMap.put(RedisKey.MESSAGE_DATA.build(message.getMessageId()), message);
@@ -158,18 +154,20 @@ public class MessageRedisDao {
                     messageMap,
                     addJitter(RedisKey.MESSAGE_DATA.getTtl())
             );
-        }, "saveMessagesBatch for " + messages.size() + " messages");
+        }, "cacheMessages: size=" + messages.size());
     }
 
-    public void saveMessageIdsBatch(Long channelId, List<Long> messageIds) {
-        if (channelId == null || messageIds == null || messageIds.isEmpty()) return;
+    public void cacheChannelMessageIndex(Long channelId, List<Long> messageIds) {
+        if (channelId == null || messageIds == null || messageIds.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             String key = RedisKey.CHANNEL_MSG_INDEX.build(channelId);
-            Set<TypedTuple<String>> tuples = new HashSet<>(messageIds.size());
+            var tuples = HashSet.<TypedTuple<String>>newHashSet(messageIds.size());
             for (Long messageId : messageIds) {
                 if (messageId != null) {
-                    tuples.add(new DefaultTypedTuple<>(formatId(messageId), 0.0));
+                    tuples.add(new DefaultTypedTuple<>(formatLexId(messageId), 0.0));
                 }
             }
             if (!tuples.isEmpty()) {
@@ -177,6 +175,6 @@ public class MessageRedisDao {
                 stringRedisTemplate.opsForZSet().removeRange(key, 0, -(MAX_INDEX_SIZE + 1));
                 stringRedisTemplate.expire(key, addJitter(RedisKey.CHANNEL_MSG_INDEX.getTtl()));
             }
-        }, "saveMessageIdsBatch for Channel: " + channelId);
+        }, "cacheChannelMessageIndex: channelId=" + channelId + ", size=" + messageIds.size());
     }
 }

@@ -205,7 +205,7 @@ public class CreateMembershipService {
         accessGuard.requireActiveCaller(userId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket ticket = ticketRedisDao.getInviteTicket(trimmedCode);
+        CacheInviteTicket ticket = ticketRedisDao.findInviteTicket(trimmedCode);
         if (ticket == null) {
             throw AppException.notFound("Invite link is invalid or expired");
         }
@@ -222,7 +222,7 @@ public class CreateMembershipService {
         accessGuard.requireActiveCaller(userId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket preview = ticketRedisDao.getInviteTicket(trimmedCode);
+        CacheInviteTicket preview = ticketRedisDao.findInviteTicket(trimmedCode);
         if (preview == null) {
             throw AppException.notFound("Invite link is invalid or expired");
         }
@@ -270,7 +270,7 @@ public class CreateMembershipService {
         accessGuard.requireTeamAdmin(adminUserId, teamId);
         String trimmedCode = requireInviteCode(code);
 
-        CacheInviteTicket ticket = ticketRedisDao.getInviteTicket(trimmedCode);
+        CacheInviteTicket ticket = ticketRedisDao.findInviteTicket(trimmedCode);
         if (ticket == null || !teamId.equals(ticket.getTeamId())) {
             throw AppException.notFound("Invite link not found in this team");
         }
@@ -303,10 +303,10 @@ public class CreateMembershipService {
     }
 
     private void saveMembershipToCache(Long userId, Long teamId, CacheMembership membership, boolean addToActiveSets) {
-        membershipRedisDao.saveMembershipByUserAndTeam(membership);
+        membershipRedisDao.cacheMembership(membership);
         if (addToActiveSets) {
-            membershipRedisDao.addUserToTeamIndex(userId, teamId);
-            membershipRedisDao.addTeamToUserIndex(teamId, userId);
+            membershipRedisDao.indexTeamMember(teamId, userId);
+            membershipRedisDao.indexUserTeam(userId, teamId);
         }
     }
 

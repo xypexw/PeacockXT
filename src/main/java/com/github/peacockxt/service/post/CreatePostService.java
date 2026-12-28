@@ -48,7 +48,7 @@ public class CreatePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.savePost(teamId, cachePost);
+                postRedisDao.cachePostAndIndex(teamId, cachePost);
             }
         });
     }

@@ -20,7 +20,7 @@ public class ChannelProvider {
         if (channelId == null) {
             return Optional.empty();
         }
-        CacheChannel cached = teamChannelRedisDao.getChannelInfo(channelId);
+        CacheChannel cached = teamChannelRedisDao.findChannel(channelId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class ChannelProvider {
         }
 
         CacheChannel cacheChannel = toCacheChannel(channel);
-        teamChannelRedisDao.saveChannelInfo(cacheChannel.getChannelId(), cacheChannel);
+        teamChannelRedisDao.cacheChannel(cacheChannel);
         return Optional.of(cacheChannel);
     }
 
@@ -48,7 +48,7 @@ public class ChannelProvider {
             return Collections.emptyMap();
         }
 
-        List<CacheChannel> cached = teamChannelRedisDao.multiGetChannelInfo(uniqueIds);
+        List<CacheChannel> cached = teamChannelRedisDao.findChannels(uniqueIds);
         Map<Long, CacheChannel> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CacheChannel c : cached) {
@@ -74,7 +74,7 @@ public class ChannelProvider {
                 toCache.add(cacheChannel);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.multiSetChannelInfo(toCache);
+                teamChannelRedisDao.cacheChannels(toCache);
             }
         }
 

@@ -9,13 +9,18 @@ import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.formatLexId;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLongSet;
 
 @Component
 @RequiredArgsConstructor
@@ -23,59 +28,44 @@ public class CommentRedisDao {
 
     private static final int MAX_INDEX_SIZE = 500;
 
-    private static final DefaultRedisScript<Long> ADD_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
-            "  redis.call('ZADD', KEYS[1], 0, ARGV[1]); " +
-            "  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2])); " +
-            "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])); " +
-            "  return 1; " +
-            "end; " +
-            "return 0;",
-            Long.class
-    );
-
     private final RedisTemplate<String, CacheComment> commentRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        long jitterSeconds = ThreadLocalRandom.current().nextLong(1800);
-        return baseTtl.plusSeconds(jitterSeconds);
-    }
-
-    private static String formatId(Long id) {
-        return String.format("%019d", id);
-    }
-
-    public void saveComment(Long postId, CacheComment comment) {
-        if (postId == null || comment == null || comment.getCommentId() == null) return;
+    public void cacheCommentAndIndex(Long postId, CacheComment comment) {
+        if (postId == null || comment == null || comment.getCommentId() == null) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             Long commentId = comment.getCommentId();
 
-            String dataKey = RedisKey.COMMENT_DATA.build(commentId);
-            Duration ttl = addJitter(RedisKey.COMMENT_DATA.getTtl());
-            commentRedisTemplate.opsForValue().set(dataKey, comment, ttl);
+            commentRedisTemplate.opsForValue().set(
+                    RedisKey.COMMENT_DATA.build(commentId),
+                    comment,
+                    addJitter(RedisKey.COMMENT_DATA.getTtl())
+            );
 
             String indexKey = RedisKey.POST_COMMENT_INDEX.build(postId);
             Duration indexTtl = addJitter(RedisKey.POST_COMMENT_INDEX.getTtl());
             stringRedisTemplate.execute(
-                    ADD_IF_EXISTS_SCRIPT,
-                    Collections.singletonList(indexKey),
-                    formatId(commentId),
+                    RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                    List.of(indexKey),
+                    formatLexId(commentId),
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "saveComment: postId=" + postId + ", commentId=" + comment.getCommentId());
+        }, "cacheCommentAndIndex: postId=" + postId + ", commentId=" + comment.getCommentId());
     }
 
-    public void saveCommentBatch(List<CacheComment> comments) {
-        if (comments == null || comments.isEmpty()) return;
+    public void cacheComments(List<CacheComment> comments) {
+        if (comments == null || comments.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
-            Map<String, CacheComment> commentMap = new HashMap<>();
+            var commentMap = HashMap.<String, CacheComment>newHashMap(comments.size());
             for (CacheComment comment : comments) {
                 if (comment != null && comment.getCommentId() != null) {
                     commentMap.put(RedisKey.COMMENT_DATA.build(comment.getCommentId()), comment);
@@ -86,28 +76,35 @@ public class CommentRedisDao {
                     commentMap,
                     addJitter(RedisKey.COMMENT_DATA.getTtl())
             );
-        }, "saveCommentBatch: size=" + comments.size());
+        }, "cacheComments: size=" + comments.size());
     }
 
-    public void saveCommentData(CacheComment comment) {
-        if (comment == null || comment.getCommentId() == null) return;
+    public void cacheComment(CacheComment comment) {
+        if (comment == null || comment.getCommentId() == null) {
+            return;
+        }
 
-        redisGuard.safeWrite(() -> {
-            String key = RedisKey.COMMENT_DATA.build(comment.getCommentId());
-            Duration ttl = addJitter(RedisKey.COMMENT_DATA.getTtl());
-            commentRedisTemplate.opsForValue().set(key, comment, ttl);
-        }, "saveCommentData: commentId=" + comment.getCommentId());
+        redisGuard.safeWrite(
+                () -> commentRedisTemplate.opsForValue().set(
+                        RedisKey.COMMENT_DATA.build(comment.getCommentId()),
+                        comment,
+                        addJitter(RedisKey.COMMENT_DATA.getTtl())
+                ),
+                "cacheComment: commentId=" + comment.getCommentId()
+        );
     }
 
-    public void saveCommentIndexesBatch(Long postId, List<Long> commentIds) {
-        if (postId == null || commentIds == null || commentIds.isEmpty()) return;
+    public void cacheCommentIndex(Long postId, List<Long> commentIds) {
+        if (postId == null || commentIds == null || commentIds.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             String key = RedisKey.POST_COMMENT_INDEX.build(postId);
-            Set<ZSetOperations.TypedTuple<String>> tuples = new HashSet<>(commentIds.size());
+            var tuples = HashSet.<ZSetOperations.TypedTuple<String>>newHashSet(commentIds.size());
             for (Long commentId : commentIds) {
                 if (commentId != null) {
-                    tuples.add(new DefaultTypedTuple<>(formatId(commentId), 0.0));
+                    tuples.add(new DefaultTypedTuple<>(formatLexId(commentId), 0.0));
                 }
             }
             if (!tuples.isEmpty()) {
@@ -115,32 +112,39 @@ public class CommentRedisDao {
                 stringRedisTemplate.opsForZSet().removeRange(key, 0, -(MAX_INDEX_SIZE + 1));
                 stringRedisTemplate.expire(key, addJitter(RedisKey.POST_COMMENT_INDEX.getTtl()));
             }
-        }, "saveCommentIndexesBatch: postId=" + postId + ", size=" + commentIds.size());
+        }, "cacheCommentIndex: postId=" + postId + ", size=" + commentIds.size());
     }
 
-    public CacheComment getCommentData(Long commentId) {
-        if (commentId == null) return null;
+    public CacheComment findComment(Long commentId) {
+        if (commentId == null) {
+            return null;
+        }
+        return redisGuard.safeRead(
+                () -> commentRedisTemplate.opsForValue().get(RedisKey.COMMENT_DATA.build(commentId)),
+                null,
+                "findComment: commentId=" + commentId
+        );
+    }
+
+    public List<CacheComment> findComments(List<Long> commentIds) {
+        if (commentIds == null || commentIds.isEmpty()) {
+            return List.of();
+        }
+
         return redisGuard.safeRead(() -> {
-            String dataKey = RedisKey.COMMENT_DATA.build(commentId);
-            return commentRedisTemplate.opsForValue().get(dataKey);
-        }, null, "getCommentData: commentId=" + commentId);
+            var keys = buildKeys(RedisKey.COMMENT_DATA, commentIds);
+            if (keys.isEmpty()) {
+                return List.of();
+            }
+            var comments = commentRedisTemplate.opsForValue().multiGet(keys);
+            return (comments == null || comments.isEmpty()) ? List.of() : comments;
+        }, List.of(), "findComments: size=" + commentIds.size());
     }
 
-    public List<CacheComment> getCommentsBatch(List<Long> commentIds) {
-        if (commentIds == null || commentIds.isEmpty()) return Collections.emptyList();
-
-        return redisGuard.safeRead(() -> {
-            List<String> keys = commentIds.stream()
-                    .map(RedisKey.COMMENT_DATA::build)
-                    .collect(Collectors.toList());
-
-            List<CacheComment> comments = commentRedisTemplate.opsForValue().multiGet(keys);
-            return (comments == null || comments.isEmpty()) ? Collections.emptyList() : comments;
-        }, Collections.emptyList(), "getCommentsBatch: size=" + commentIds.size());
-    }
-
-    public Set<Long> getCommentIdsBeforeCursor(Long postId, Long cursorCommentId, int limit) {
-        if (postId == null || limit <= 0) return Collections.emptySet();
+    public Set<Long> findCommentIdsBefore(Long postId, Long cursorCommentId, int limit) {
+        if (postId == null || limit <= 0) {
+            return Set.of();
+        }
 
         return redisGuard.safeRead(() -> {
             String indexKey = RedisKey.POST_COMMENT_INDEX.build(postId);
@@ -150,40 +154,44 @@ public class CommentRedisDao {
             } else {
                 raw = stringRedisTemplate.opsForZSet().reverseRangeByLex(
                         indexKey,
-                        Range.leftUnbounded(Range.Bound.exclusive(formatId(cursorCommentId))),
+                        Range.leftUnbounded(Range.Bound.exclusive(formatLexId(cursorCommentId))),
                         Limit.limit().count(limit)
                 );
             }
-            if (raw == null || raw.isEmpty()) return Collections.emptySet();
-            Set<Long> result = new LinkedHashSet<>(raw.size());
-            for (String s : raw) {
-                result.add(Long.parseLong(s));
-            }
-            return result;
-        }, Collections.emptySet(), "getCommentIdsBeforeCursor: postId=" + postId + ", cursor=" + cursorCommentId);
+            return parseLongSet(raw);
+        }, Set.of(), "findCommentIdsBefore: postId=" + postId + ", cursor=" + cursorCommentId);
     }
 
-    public void deleteCommentData(Long commentId) {
-        if (commentId == null) return;
+    public void evictComment(Long commentId) {
+        if (commentId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> commentRedisTemplate.delete(RedisKey.COMMENT_DATA.build(commentId)),
-                "deleteCommentData: commentId=" + commentId
+                "evictComment: commentId=" + commentId
         );
     }
 
-    public void deleteCommentIndex(Long postId, Long commentId) {
-        if (postId == null || commentId == null) return;
+    public void removeCommentFromIndex(Long postId, Long commentId) {
+        if (postId == null || commentId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
-                () -> stringRedisTemplate.opsForZSet().remove(RedisKey.POST_COMMENT_INDEX.build(postId), formatId(commentId)),
-                "deleteCommentIndex: postId=" + postId + ", commentId=" + commentId
+                () -> stringRedisTemplate.opsForZSet().remove(
+                        RedisKey.POST_COMMENT_INDEX.build(postId),
+                        formatLexId(commentId)
+                ),
+                "removeCommentFromIndex: postId=" + postId + ", commentId=" + commentId
         );
     }
 
-    public void deletePostCommentIndex(Long postId) {
-        if (postId == null) return;
+    public void evictPostCommentIndex(Long postId) {
+        if (postId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> stringRedisTemplate.delete(RedisKey.POST_COMMENT_INDEX.build(postId)),
-                "deletePostCommentIndex: postId=" + postId
+                "evictPostCommentIndex: postId=" + postId
         );
     }
 }

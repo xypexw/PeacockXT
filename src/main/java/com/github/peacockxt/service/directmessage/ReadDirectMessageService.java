@@ -39,7 +39,7 @@ public class ReadDirectMessageService {
     }
 
     private List<Long> getDirectMessageIndex(Long sessionId, Long cursorId) {
-        Set<Long> messageIds = directMessageRedisDao.getMessageIdsBeforeCursor(sessionId, cursorId, DEFAULT_LIMIT);
+        Set<Long> messageIds = directMessageRedisDao.findDirectMessageIdsBefore(sessionId, cursorId, DEFAULT_LIMIT);
         if (messageIds == null || messageIds.isEmpty()) {
             if (cursorId == null) {
                 Pageable pageableForCacheMiss = PageRequest.of(0, CACHE_LIMIT);
@@ -49,7 +49,7 @@ public class ReadDirectMessageService {
                 if (indexes == null || indexes.isEmpty()) {
                     return Collections.emptyList();
                 }
-                directMessageRedisDao.saveMessageIndexes(sessionId, indexes);
+                directMessageRedisDao.cacheSessionMessageIndex(sessionId, indexes);
                 return indexes.subList(0, Math.min(DEFAULT_LIMIT, indexes.size()));
             } else {
                 List<Long> indexes = directMessageRepository.findMessageIdsBySessionIdBeforeCursor(
@@ -66,7 +66,7 @@ public class ReadDirectMessageService {
             return Collections.emptyList();
         }
 
-        List<CacheDirectMessage> cached = directMessageRedisDao.getMessagesBatch(messageIds);
+        List<CacheDirectMessage> cached = directMessageRedisDao.findDirectMessages(messageIds);
         Map<Long, CacheDirectMessage> dmPool = new HashMap<>(messageIds.size());
         if (cached != null) {
             for (CacheDirectMessage dm : cached) {
@@ -92,7 +92,7 @@ public class ReadDirectMessageService {
                 toCache.add(cacheDm);
             }
             if (!toCache.isEmpty()) {
-                directMessageRedisDao.multiSetMessageData(toCache);
+                directMessageRedisDao.cacheDirectMessages(toCache);
             }
         }
 

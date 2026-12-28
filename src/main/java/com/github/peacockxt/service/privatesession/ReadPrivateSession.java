@@ -34,7 +34,7 @@ public class ReadPrivateSession {
         PrivateSession foundSession = privateSessionRepository.findByConnectorIdAndReceiverId(smallerId, largerId)
                 .orElseThrow(() -> AppException.notFound("Private session not found"));
 
-        privateSessionRedisDao.saveSessionInfo(foundSession.getId(), PrivateSessionProvider.toCachePrivateSession(foundSession));
+        privateSessionRedisDao.cacheSession(PrivateSessionProvider.toCachePrivateSession(foundSession));
 
         PrivateSessionResponse privateSessionResponse = new PrivateSessionResponse();
         privateSessionResponse.setPartnerId(targetId);
@@ -54,13 +54,13 @@ public class ReadPrivateSession {
     }
 
     private List<Long> getPrivateSessionIds(Long userId) {
-        Set<Long> ids = privateSessionRedisDao.getAllSessionInbox(userId);
+        Set<Long> ids = privateSessionRedisDao.findUserInboxSessionIds(userId);
         if (ids != null && !ids.isEmpty()) {
             return new ArrayList<>(ids);
         }
         List<Long> result = privateSessionRepository.findSessionIdsByUserId(userId);
         if (result != null && !result.isEmpty()) {
-            privateSessionRedisDao.saveAllSessionIdsToInbox(userId, result);
+            privateSessionRedisDao.cacheUserInboxIndex(userId, result);
             return result;
         }
         return Collections.emptyList();
@@ -71,7 +71,7 @@ public class ReadPrivateSession {
             return Collections.emptyList();
         }
 
-        List<CachePrivateSession> cached = privateSessionRedisDao.getSessionBatch(ids);
+        List<CachePrivateSession> cached = privateSessionRedisDao.findSessions(ids);
         Map<Long, CachePrivateSession> map = new HashMap<>(ids.size());
         if (cached != null) {
             for (CachePrivateSession ps : cached) {
@@ -97,7 +97,7 @@ public class ReadPrivateSession {
                 toCache.add(cacheSession);
             }
             if (!toCache.isEmpty()) {
-                privateSessionRedisDao.saveSessionInfoBatch(toCache);
+                privateSessionRedisDao.cacheSessions(toCache);
             }
         }
 

@@ -59,9 +59,9 @@ public class UserLoginService {
         String refreshToken = jwtService.generateRefreshToken(user.getUserId(), REFRESH_TOKEN_EXP);
 
         CacheUser cacheUser = UserProvider.toCacheUser(user);
-        userSessionRedisDao.saveUserProfile(user.getUserId(), cacheUser);
+        userSessionRedisDao.cacheUserProfile(cacheUser);
         if (user.getUserName() != null && !user.getUserName().isBlank()) {
-            userSessionRedisDao.mapUsernameToId(user.getUserName().trim().toLowerCase(Locale.ROOT), user.getUserId());
+            userSessionRedisDao.cacheUsernameMapping(user.getUserName().trim().toLowerCase(Locale.ROOT), user.getUserId());
         }
         userSessionRedisDao.saveSessionToken(user.getUserId(), accessToken);
         userSessionRedisDao.saveRefreshToken(user.getUserId(), refreshToken);
@@ -77,7 +77,7 @@ public class UserLoginService {
             throw AppException.forbidden("Refresh token is invalid or expired");
         }
 
-        String userIdStr = userSessionRedisDao.getUserIdByRefreshToken(refreshToken);
+        String userIdStr = userSessionRedisDao.findUserIdByRefreshToken(refreshToken);
         if (userIdStr == null) {
             throw AppException.forbidden("Refresh token is invalid or expired");
         }

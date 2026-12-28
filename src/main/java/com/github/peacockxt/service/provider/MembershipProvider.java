@@ -25,7 +25,7 @@ public class MembershipProvider {
             return Optional.empty();
         }
         CacheMembership cacheMembership = toCacheMembership(membership);
-        membershipRedisDao.saveMembershipByUserAndTeam(cacheMembership);
+        membershipRedisDao.cacheMembership(cacheMembership);
         return Optional.of(cacheMembership);
     }
 
@@ -33,7 +33,7 @@ public class MembershipProvider {
         if (userId == null || teamId == null) {
             return Optional.empty();
         }
-        CacheMembership cached = membershipRedisDao.getMembershipByUserAndTeam(userId, teamId);
+        CacheMembership cached = membershipRedisDao.findMembership(userId, teamId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -44,7 +44,7 @@ public class MembershipProvider {
         }
 
         CacheMembership cacheMembership = toCacheMembership(membership);
-        membershipRedisDao.saveMembershipByUserAndTeam(cacheMembership);
+        membershipRedisDao.cacheMembership(cacheMembership);
         return Optional.of(cacheMembership);
     }
 
@@ -52,13 +52,13 @@ public class MembershipProvider {
         if (userId == null) {
             return Collections.emptySet();
         }
-        Set<Long> cachedIds = membershipRedisDao.getAllTeamIdsOfUser(userId);
+        Set<Long> cachedIds = membershipRedisDao.findUserTeamIds(userId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return cachedIds;
         }
         List<Long> dbIds = membershipRepository.findActiveTeamIdsByUserId(userId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.saveAllTeamIdsToUser(dbIds, userId);
+            membershipRedisDao.replaceUserTeamIndex(userId, dbIds);
             return new HashSet<>(dbIds);
         }
         return Collections.emptySet();

@@ -43,7 +43,7 @@ public class ReadCommentService {
     }
 
     private List<Long> getCommentIds(Long postId, Long cursorId) {
-        Set<Long> cacheCommentIds = commentRedisDao.getCommentIdsBeforeCursor(postId, cursorId, DEFAULT_LIMIT);
+        Set<Long> cacheCommentIds = commentRedisDao.findCommentIdsBefore(postId, cursorId, DEFAULT_LIMIT);
         if (cacheCommentIds != null && !cacheCommentIds.isEmpty()) {
             return new ArrayList<>(cacheCommentIds);
         }
@@ -54,7 +54,7 @@ public class ReadCommentService {
             if (commentIds == null || commentIds.isEmpty()) {
                 return Collections.emptyList();
             }
-            commentRedisDao.saveCommentIndexesBatch(postId, commentIds);
+            commentRedisDao.cacheCommentIndex(postId, commentIds);
             return commentIds.subList(0, Math.min(DEFAULT_LIMIT, commentIds.size()));
         } else {
             Pageable pageable = PageRequest.of(0, DEFAULT_LIMIT);
@@ -68,7 +68,7 @@ public class ReadCommentService {
             return Collections.emptyList();
         }
 
-        List<CacheComment> cached = commentRedisDao.getCommentsBatch(commentIds);
+        List<CacheComment> cached = commentRedisDao.findComments(commentIds);
         Map<Long, CacheComment> commentMap = new HashMap<>(commentIds.size());
         if (cached != null) {
             for (CacheComment c : cached) {
@@ -94,7 +94,7 @@ public class ReadCommentService {
                 toCache.add(cacheComment);
             }
             if (!toCache.isEmpty()) {
-                commentRedisDao.saveCommentBatch(toCache);
+                commentRedisDao.cacheComments(toCache);
             }
         }
 

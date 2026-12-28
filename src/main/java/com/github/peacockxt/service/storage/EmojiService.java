@@ -73,7 +73,7 @@ public class EmojiService {
                 .destination(WebsocketDestination.TEAM.getDestination(teamId))
                 .build());
 
-        executeAfterCommit(() -> emojiRedisDao.deleteAllTeamEmojis(teamId));
+        executeAfterCommit(() -> emojiRedisDao.evictTeamEmojis(teamId));
     }
 
     @Transactional
@@ -99,7 +99,7 @@ public class EmojiService {
                 .build());
 
         executeAfterCommit(() -> {
-            emojiRedisDao.deleteEmoji(teamId, emojiName);
+            emojiRedisDao.evictEmoji(teamId, emojiName);
             if (oldImageUrl != null && oldImageUrl.startsWith("emojis/")) {
                 publicStorageUploader.deleteObject(oldImageUrl);
             }
@@ -109,7 +109,7 @@ public class EmojiService {
     public List<EmojiResponse> getAllCustomEmojisOfTeam(Long teamId, Long userId) {
         accessGuard.requireTeamMember(userId, teamId);
 
-        Map<String, CacheCustomEmoji> map = emojiRedisDao.getAllEmojis(teamId);
+        Map<String, CacheCustomEmoji> map = emojiRedisDao.findTeamEmojis(teamId);
         if (map != null && !map.isEmpty()) {
             List<CacheCustomEmoji> emojis = new ArrayList<>(map.values());
             return emojiResponsesBuilder(emojis);
@@ -121,7 +121,7 @@ public class EmojiService {
             cacheEmojis.add(toCacheEmoji(entity));
         }
         if (!cacheEmojis.isEmpty()) {
-            emojiRedisDao.setAllEmoji(teamId, cacheEmojis);
+            emojiRedisDao.cacheTeamEmojis(teamId, cacheEmojis);
         }
         return emojiResponsesBuilder(cacheEmojis);
     }

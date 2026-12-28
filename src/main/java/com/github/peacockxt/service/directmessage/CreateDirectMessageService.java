@@ -60,7 +60,7 @@ public class CreateDirectMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                directMessageRedisDao.saveMessage(privateSessionId, cacheDirectMessage);
+                directMessageRedisDao.cacheDirectMessageAndIndex(privateSessionId, cacheDirectMessage);
             }
         });
     }

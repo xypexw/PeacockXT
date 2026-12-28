@@ -54,7 +54,7 @@ public class ReadEventService {
             return Collections.emptyList();
         }
 
-        List<CacheEvent> cached = eventRedisDao.getEventsBatch(eventIds);
+        List<CacheEvent> cached = eventRedisDao.findEvents(eventIds);
         Map<Long, CacheEvent> eventPool = new HashMap<>(eventIds.size());
         if (cached != null) {
             for (CacheEvent e : cached) {
@@ -80,7 +80,7 @@ public class ReadEventService {
                 toCache.add(cacheEvent);
             }
             if (!toCache.isEmpty()) {
-                eventRedisDao.saveEventBatch(teamId, toCache);
+                eventRedisDao.cacheEvents(toCache);
             }
         }
 
@@ -95,7 +95,7 @@ public class ReadEventService {
     }
 
     private List<Long> getEventIds(Long teamId, Long cursorId) {
-        Set<Long> cachedSet = eventRedisDao.getEventIdsBeforeCursor(teamId, cursorId, PAGE_SIZE);
+        Set<Long> cachedSet = eventRedisDao.findEventIdsBefore(teamId, cursorId, PAGE_SIZE);
         if (cachedSet != null && !cachedSet.isEmpty()) {
             return new ArrayList<>(cachedSet);
         }
@@ -106,7 +106,7 @@ public class ReadEventService {
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
-            eventRedisDao.saveEventIdsBatch(teamId, indexes);
+            eventRedisDao.cacheTeamEventIndex(teamId, indexes);
             return indexes.subList(0, Math.min(indexes.size(), PAGE_SIZE));
         } else {
             List<Long> indexes = eventRepository.findActiveEventIdsByTeamIdBeforeCursor(teamId, cursorId, PAGE_REQUEST);

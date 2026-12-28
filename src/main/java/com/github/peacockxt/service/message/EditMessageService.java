@@ -57,7 +57,7 @@ public class EditMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                messageRedisDao.deleteMessageData(message.getMessageId());
+                messageRedisDao.evictMessage(message.getMessageId());
             }
         });
     }

@@ -60,9 +60,9 @@ public class DeletePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.deletePostData(postId);
-                postRedisDao.deletePostIndex(teamId, postId);
-                commentRedisDao.deletePostCommentIndex(postId);
+                postRedisDao.evictPost(postId);
+                postRedisDao.removePostFromIndex(teamId, postId);
+                commentRedisDao.evictPostCommentIndex(postId);
             }
         });
     }

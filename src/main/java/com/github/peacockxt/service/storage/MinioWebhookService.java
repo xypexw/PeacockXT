@@ -106,7 +106,7 @@ public class MinioWebhookService {
         if (ticket == null) {
             // Idempotent retry guard: if the ticket was already consumed on delivery #1 and this exact
             // object was committed, ignore the duplicate webhook and never delete the valid MinIO object.
-            String committedObjectRef = ticketRedisDao.getCommittedUploadObject(ticketId);
+            String committedObjectRef = ticketRedisDao.findCommittedUploadObject(ticketId);
             if (actualObjectRef.equals(committedObjectRef)) {
                 log.info("Ignoring duplicate MinIO webhook delivery for already-committed object [{}], ticketId=[{}]",
                         actualObjectRef, ticketId);

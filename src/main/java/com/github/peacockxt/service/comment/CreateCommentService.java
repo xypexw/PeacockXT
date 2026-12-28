@@ -60,7 +60,7 @@ public class CreateCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.saveComment(postId, cacheComment);
+                commentRedisDao.cacheCommentAndIndex(postId, cacheComment);
             }
         });
     }

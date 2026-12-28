@@ -20,7 +20,7 @@ public class UserProvider {
         if (userId == null) {
             return Optional.empty();
         }
-        CacheUser cached = userSessionRedisDao.getUserProfile(userId);
+        CacheUser cached = userSessionRedisDao.findUserProfile(userId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class UserProvider {
         }
 
         CacheUser cacheUser = toCacheUser(user);
-        userSessionRedisDao.saveUserProfile(user.getUserId(), cacheUser);
+        userSessionRedisDao.cacheUserProfile(cacheUser);
         return Optional.of(cacheUser);
     }
 

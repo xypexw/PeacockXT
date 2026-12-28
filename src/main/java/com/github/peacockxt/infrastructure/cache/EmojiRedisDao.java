@@ -6,12 +6,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ThreadLocalRandom;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
 
 @Component
 @RequiredArgsConstructor
@@ -20,51 +19,55 @@ public class EmojiRedisDao {
     private final RedisTemplate<String, CacheCustomEmoji> customEmojiRedisTemplate;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
-    }
-
-
-    public Map<String, CacheCustomEmoji> getAllEmojis(Long teamId) {
-        if (teamId == null) return Collections.emptyMap();
+    public Map<String, CacheCustomEmoji> findTeamEmojis(Long teamId) {
+        if (teamId == null) {
+            return Map.of();
+        }
         return redisGuard.safeRead(() -> {
             String key = RedisKey.TEAM_EMOJIS.build(teamId);
-            return customEmojiRedisTemplate.<String, CacheCustomEmoji>opsForHash().entries(key);
-        }, Collections.emptyMap(), "getAllEmojis for Team: " + teamId);
+            var entries = customEmojiRedisTemplate.<String, CacheCustomEmoji>opsForHash().entries(key);
+            return entries.isEmpty() ? Map.of() : entries;
+        }, Map.of(), "findTeamEmojis: teamId=" + teamId);
     }
 
-    public void setAllEmoji(Long teamId, List<CacheCustomEmoji> emojis) {
-        if (teamId == null || emojis == null || emojis.isEmpty()) return;
+    public void cacheTeamEmojis(Long teamId, List<CacheCustomEmoji> emojis) {
+        if (teamId == null || emojis == null || emojis.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             String key = RedisKey.TEAM_EMOJIS.build(teamId);
-            Map<String, CacheCustomEmoji> map = new HashMap<>();
+            var emojiMap = HashMap.<String, CacheCustomEmoji>newHashMap(emojis.size());
             for (CacheCustomEmoji emoji : emojis) {
                 if (emoji != null && emoji.getEmojiName() != null) {
-                    map.put(emoji.getEmojiName(), emoji);
+                    emojiMap.put(emoji.getEmojiName(), emoji);
                 }
             }
-            if (!map.isEmpty()) {
-                customEmojiRedisTemplate.opsForHash().putAll(key, map);
+            if (!emojiMap.isEmpty()) {
+                customEmojiRedisTemplate.opsForHash().putAll(key, emojiMap);
                 customEmojiRedisTemplate.expire(key, addJitter(RedisKey.TEAM_EMOJIS.getTtl()));
             }
-        }, "setAllEmoji (" + emojis.size() + " emojis) for Team: " + teamId);
+        }, "cacheTeamEmojis: teamId=" + teamId + ", size=" + emojis.size());
     }
 
-    public void deleteEmoji(Long teamId, String emojiName) {
-        if (teamId == null || emojiName == null) return;
-        redisGuard.safeInvalidate(() -> {
-            String key = RedisKey.TEAM_EMOJIS.build(teamId);
-            customEmojiRedisTemplate.<String, CacheCustomEmoji>opsForHash().delete(key, emojiName);
-        }, "deleteEmoji [" + emojiName + "] for Team: " + teamId);
+    public void evictEmoji(Long teamId, String emojiName) {
+        if (teamId == null || emojiName == null) {
+            return;
+        }
+        redisGuard.safeInvalidate(
+                () -> customEmojiRedisTemplate.<String, CacheCustomEmoji>opsForHash()
+                        .delete(RedisKey.TEAM_EMOJIS.build(teamId), emojiName),
+                "evictEmoji: teamId=" + teamId + ", emojiName=" + emojiName
+        );
     }
 
-    public void deleteAllTeamEmojis(Long teamId) {
-        if (teamId == null) return;
+    public void evictTeamEmojis(Long teamId) {
+        if (teamId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> customEmojiRedisTemplate.delete(RedisKey.TEAM_EMOJIS.build(teamId)),
-                "deleteAllTeamEmojis for Team: " + teamId
+                "evictTeamEmojis: teamId=" + teamId
         );
     }
 }

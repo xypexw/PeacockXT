@@ -60,7 +60,7 @@ public class CreateEventService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                eventRedisDao.saveEvent(teamId, cacheEvent);
+                eventRedisDao.cacheEventAndIndex(teamId, cacheEvent);
             }
         });
     }

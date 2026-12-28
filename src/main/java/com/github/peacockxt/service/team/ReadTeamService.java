@@ -71,7 +71,7 @@ public class ReadTeamService {
             return Collections.emptyList();
         }
 
-        List<CacheTeam> teamsInCache = teamChannelRedisDao.getAllTeamInfo(uniqueIds);
+        List<CacheTeam> teamsInCache = teamChannelRedisDao.findTeams(uniqueIds);
         Map<Long, CacheTeam> teamMap = new HashMap<>(uniqueIds.size());
         if (teamsInCache != null) {
             for (CacheTeam t : teamsInCache) {
@@ -100,7 +100,7 @@ public class ReadTeamService {
                 toCache.add(cacheTeam);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.saveTeamInfoBatch(toCache);
+                teamChannelRedisDao.cacheTeams(toCache);
             }
         }
 
@@ -131,7 +131,7 @@ public class ReadTeamService {
         }
 
         String normalized = trimmed.toLowerCase(Locale.ROOT);
-        CacheTeamSearchResult cached = teamChannelRedisDao.getTeamSearchResult(normalized);
+        CacheTeamSearchResult cached = teamChannelRedisDao.findTeamSearchResult(normalized);
         if (cached != null) {
             List<Long> cachedIds = cached.getTeamIds();
             if (cachedIds == null || cachedIds.isEmpty()) {
@@ -170,8 +170,8 @@ public class ReadTeamService {
             teamIds.add(cacheTeam.getTeamId());
         }
 
-        teamChannelRedisDao.saveTeamInfoBatch(cacheTeams);
-        teamChannelRedisDao.saveTeamSearchResult(
+        teamChannelRedisDao.cacheTeams(cacheTeams);
+        teamChannelRedisDao.cacheTeamSearchResult(
                 normalized,
                 CacheTeamSearchResult.builder().teamIds(teamIds).build()
         );

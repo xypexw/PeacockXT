@@ -65,7 +65,7 @@ public class UserProfileService {
 
         userRepository.save(user);
 
-        afterCommit(() -> userSessionRedisDao.deleteUserProfile(userId));
+        afterCommit(() -> userSessionRedisDao.evictUserProfile(userId));
 
         return UserResponse.builder()
                 .userId(user.getUserId())

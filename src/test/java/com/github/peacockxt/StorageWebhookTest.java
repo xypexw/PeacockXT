@@ -216,8 +216,14 @@ class StorageWebhookTest extends AbstractIntegrationTest {
                 "SELECT image_url FROM `custom_emoji` WHERE team_id = ? AND emoji_name = 'test_wave'",
                 String.class, SeedData.TEAM_PHOENIX_DEV);
         assertThat(dbImageUrl).isEqualTo(objectKey);
-        assertThat(stringRedisTemplate.opsForHash().hasKey(
-                RedisKey.TEAM_EMOJIS.build(SeedData.TEAM_PHOENIX_DEV), "test_wave")).isTrue();
+        // EmojiService evicts the team emoji hash on create to avoid extra RTTs; subsequent read re-warms it
+        String teamEmojisKey = RedisKey.TEAM_EMOJIS.build(SeedData.TEAM_PHOENIX_DEV);
+        assertThat(stringRedisTemplate.hasKey(teamEmojisKey)).isFalse();
+
+        mockMvc.perform(get("/api/v1/teams/{teamId}/emojis", SeedData.TEAM_PHOENIX_DEV)
+                        .header("X-User-Id", SeedData.USER_SARAH_LEADER_T1))
+                .andExpect(status().isOk());
+        assertThat(stringRedisTemplate.opsForHash().hasKey(teamEmojisKey, "test_wave")).isTrue();
     }
 
     /**

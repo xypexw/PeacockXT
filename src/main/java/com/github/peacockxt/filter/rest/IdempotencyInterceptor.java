@@ -50,10 +50,10 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         String method = request.getMethod();
         String ikKey = ticketRedisDao.buildIdempotencyKey(userId, method, url, idempotencyKey);
 
-        Boolean isSet = ticketRedisDao.acquireIdempotencyLock(ikKey, STATUS_STARTED);
+        boolean acquired = ticketRedisDao.acquireIdempotencyLock(ikKey, STATUS_STARTED);
 
-        if (Boolean.FALSE.equals(isSet)) {
-            String cachedStatus = ticketRedisDao.getIdempotencyStatus(ikKey);
+        if (!acquired) {
+            String cachedStatus = ticketRedisDao.findIdempotencyStatus(ikKey);
 
             if (STATUS_STARTED.equals(cachedStatus)) {
                 response.setStatus(HttpServletResponse.SC_CONFLICT);

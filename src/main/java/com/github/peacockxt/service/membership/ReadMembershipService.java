@@ -55,27 +55,27 @@ public class ReadMembershipService {
     }
 
     private List<Long> getTeamIdsOfUser(Long userId) {
-        Set<Long> cachedIds = membershipRedisDao.getAllTeamIdsOfUser(userId);
+        Set<Long> cachedIds = membershipRedisDao.findUserTeamIds(userId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return new ArrayList<>(cachedIds);
         }
 
         List<Long> dbIds = membershipRepository.findActiveTeamIdsByUserId(userId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.saveAllTeamIdsToUser(dbIds, userId);
+            membershipRedisDao.replaceUserTeamIndex(userId, dbIds);
         }
         return dbIds != null ? dbIds : Collections.emptyList();
     }
 
     private List<Long> getUserIdsInTeam(Long teamId) {
-        Set<Long> cachedIds = membershipRedisDao.getAllUserIdsInTeam(teamId);
+        Set<Long> cachedIds = membershipRedisDao.findTeamMemberIds(teamId);
         if (cachedIds != null && !cachedIds.isEmpty()) {
             return new ArrayList<>(cachedIds);
         }
 
         List<Long> dbIds = membershipRepository.findActiveUserIdsByTeamId(teamId);
         if (dbIds != null && !dbIds.isEmpty()) {
-            membershipRedisDao.saveAllUserIdsToTeam(dbIds, teamId);
+            membershipRedisDao.replaceTeamMemberIndex(teamId, dbIds);
         }
         return dbIds != null ? dbIds : Collections.emptyList();
     }
@@ -85,7 +85,7 @@ public class ReadMembershipService {
             return Collections.emptyList();
         }
 
-        List<CacheMembership> cachedMemberships = membershipRedisDao.getMembershipsByUserAndTeams(userId, teamIds);
+        List<CacheMembership> cachedMemberships = membershipRedisDao.findMembershipsByUser(userId, teamIds);
         Map<Long, CacheMembership> pool = new HashMap<>(teamIds.size());
         if (cachedMemberships != null) {
             for (CacheMembership m : cachedMemberships) {
@@ -111,7 +111,7 @@ public class ReadMembershipService {
                 toCache.add(cacheMembership);
             }
             if (!toCache.isEmpty()) {
-                membershipRedisDao.saveMembershipByUserAndTeamBatch(toCache);
+                membershipRedisDao.cacheMemberships(toCache);
             }
         }
 
@@ -130,7 +130,7 @@ public class ReadMembershipService {
             return Collections.emptyList();
         }
 
-        List<CacheMembership> cachedMemberships = membershipRedisDao.getMembershipsByUsersAndTeam(userIds, teamId);
+        List<CacheMembership> cachedMemberships = membershipRedisDao.findMembershipsByTeam(teamId, userIds);
         Map<Long, CacheMembership> pool = new HashMap<>(userIds.size());
         if (cachedMemberships != null) {
             for (CacheMembership m : cachedMemberships) {
@@ -156,7 +156,7 @@ public class ReadMembershipService {
                 toCache.add(cacheMembership);
             }
             if (!toCache.isEmpty()) {
-                membershipRedisDao.saveMembershipByUserAndTeamBatch(toCache);
+                membershipRedisDao.cacheMemberships(toCache);
             }
         }
 

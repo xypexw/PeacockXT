@@ -9,13 +9,18 @@ import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.formatLexId;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLongSet;
 
 @Component
 @RequiredArgsConstructor
@@ -23,40 +28,21 @@ public class DirectMessageRedisDao {
 
     private static final int MAX_INDEX_SIZE = 300;
 
-    private static final DefaultRedisScript<Long> ADD_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
-            "  redis.call('ZADD', KEYS[1], 0, ARGV[1]); " +
-            "  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2])); " +
-            "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])); " +
-            "  return 1; " +
-            "end; " +
-            "return 0;",
-            Long.class
-    );
-
     private final RedisTemplate<String, CacheDirectMessage> dmRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
-    }
-
-    private static String formatId(Long id) {
-        return String.format("%019d", id);
-    }
-
-    public void saveMessage(Long sessionId, CacheDirectMessage message) {
-        if (sessionId == null || message == null || message.getMessageId() == null) return;
+    public void cacheDirectMessageAndIndex(Long sessionId, CacheDirectMessage message) {
+        if (sessionId == null || message == null || message.getMessageId() == null) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
             Long messageId = message.getMessageId();
 
-            String dataKey = RedisKey.DIRECT_MESSAGE_DATA.build(messageId);
             dmRedisTemplate.opsForValue().set(
-                    dataKey,
+                    RedisKey.DIRECT_MESSAGE_DATA.build(messageId),
                     message,
                     addJitter(RedisKey.DIRECT_MESSAGE_DATA.getTtl())
             );
@@ -64,26 +50,26 @@ public class DirectMessageRedisDao {
             String indexKey = RedisKey.SESSION_MSG_INDEX.build(sessionId);
             Duration indexTtl = addJitter(RedisKey.SESSION_MSG_INDEX.getTtl());
             stringRedisTemplate.execute(
-                    ADD_IF_EXISTS_SCRIPT,
-                    Collections.singletonList(indexKey),
-                    formatId(messageId),
+                    RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                    List.of(indexKey),
+                    formatLexId(messageId),
                     String.valueOf(-(MAX_INDEX_SIZE + 1)),
                     String.valueOf(indexTtl.getSeconds())
             );
-        }, "saveMessage: sessionId=" + sessionId + ", messageId=" + message.getMessageId());
+        }, "cacheDirectMessageAndIndex: sessionId=" + sessionId + ", messageId=" + message.getMessageId());
     }
 
-    public void saveMessageIndexes(Long sessionId, List<Long> messageIds) {
+    public void cacheSessionMessageIndex(Long sessionId, List<Long> messageIds) {
         if (sessionId == null || messageIds == null || messageIds.isEmpty()) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
             String key = RedisKey.SESSION_MSG_INDEX.build(sessionId);
-            Set<ZSetOperations.TypedTuple<String>> tuples = new HashSet<>(messageIds.size());
+            var tuples = HashSet.<ZSetOperations.TypedTuple<String>>newHashSet(messageIds.size());
             for (Long messageId : messageIds) {
                 if (messageId != null) {
-                    tuples.add(new DefaultTypedTuple<>(formatId(messageId), 0.0));
+                    tuples.add(new DefaultTypedTuple<>(formatLexId(messageId), 0.0));
                 }
             }
             if (!tuples.isEmpty()) {
@@ -91,52 +77,60 @@ public class DirectMessageRedisDao {
                 stringRedisTemplate.opsForZSet().removeRange(key, 0, -(MAX_INDEX_SIZE + 1));
                 stringRedisTemplate.expire(key, addJitter(RedisKey.SESSION_MSG_INDEX.getTtl()));
             }
-        }, "saveMessageIndexes: sessionId=" + sessionId + ", size=" + messageIds.size());
+        }, "cacheSessionMessageIndex: sessionId=" + sessionId + ", size=" + messageIds.size());
     }
 
-    public void multiSetMessageData(List<CacheDirectMessage> messages) {
-        if (messages == null || messages.isEmpty()) return;
+    public void cacheDirectMessages(List<CacheDirectMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return;
+        }
 
         redisGuard.safeWrite(() -> {
-            Map<String, CacheDirectMessage> maps = new HashMap<>();
+            var messageMap = HashMap.<String, CacheDirectMessage>newHashMap(messages.size());
             for (CacheDirectMessage message : messages) {
                 if (message != null && message.getMessageId() != null) {
-                    maps.put(RedisKey.DIRECT_MESSAGE_DATA.build(message.getMessageId()), message);
+                    messageMap.put(RedisKey.DIRECT_MESSAGE_DATA.build(message.getMessageId()), message);
                 }
             }
 
             redisBatch.multiSetWithTtl(
                     dmRedisTemplate,
-                    maps,
+                    messageMap,
                     addJitter(RedisKey.DIRECT_MESSAGE_DATA.getTtl())
             );
-        }, "multiSetMessageData: size=" + messages.size());
+        }, "cacheDirectMessages: size=" + messages.size());
     }
 
-    public CacheDirectMessage getMessageData(Long messageId) {
-        if (messageId == null) return null;
+    public CacheDirectMessage findDirectMessage(Long messageId) {
+        if (messageId == null) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> dmRedisTemplate.opsForValue().get(RedisKey.DIRECT_MESSAGE_DATA.build(messageId)),
                 null,
-                "getMessageData: messageId=" + messageId
+                "findDirectMessage: messageId=" + messageId
         );
     }
 
-    public List<CacheDirectMessage> getMessagesBatch(List<Long> messageIds) {
-        if (messageIds == null || messageIds.isEmpty()) return Collections.emptyList();
+    public List<CacheDirectMessage> findDirectMessages(List<Long> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) {
+            return List.of();
+        }
 
         return redisGuard.safeRead(() -> {
-            List<String> keys = messageIds.stream()
-                    .map(RedisKey.DIRECT_MESSAGE_DATA::build)
-                    .collect(Collectors.toList());
-
-            List<CacheDirectMessage> messages = dmRedisTemplate.opsForValue().multiGet(keys);
-            return (messages == null || messages.isEmpty()) ? Collections.emptyList() : messages;
-        }, Collections.emptyList(), "getMessagesBatch: size=" + messageIds.size());
+            var keys = buildKeys(RedisKey.DIRECT_MESSAGE_DATA, messageIds);
+            if (keys.isEmpty()) {
+                return List.of();
+            }
+            var messages = dmRedisTemplate.opsForValue().multiGet(keys);
+            return (messages == null || messages.isEmpty()) ? List.of() : messages;
+        }, List.of(), "findDirectMessages: size=" + messageIds.size());
     }
 
-    public Set<Long> getMessageIdsBeforeCursor(Long sessionId, Long cursorMessageId, int limit) {
-        if (sessionId == null || limit <= 0) return Collections.emptySet();
+    public Set<Long> findDirectMessageIdsBefore(Long sessionId, Long cursorMessageId, int limit) {
+        if (sessionId == null || limit <= 0) {
+            return Set.of();
+        }
 
         return redisGuard.safeRead(() -> {
             String indexKey = RedisKey.SESSION_MSG_INDEX.build(sessionId);
@@ -146,24 +140,21 @@ public class DirectMessageRedisDao {
             } else {
                 raw = stringRedisTemplate.opsForZSet().reverseRangeByLex(
                         indexKey,
-                        Range.leftUnbounded(Range.Bound.exclusive(formatId(cursorMessageId))),
+                        Range.leftUnbounded(Range.Bound.exclusive(formatLexId(cursorMessageId))),
                         Limit.limit().count(limit)
                 );
             }
-            if (raw == null || raw.isEmpty()) return Collections.emptySet();
-            Set<Long> result = new LinkedHashSet<>(raw.size());
-            for (String s : raw) {
-                result.add(Long.parseLong(s));
-            }
-            return result;
-        }, Collections.emptySet(), "getMessageIdsBeforeCursor: sessionId=" + sessionId + ", cursor=" + cursorMessageId);
+            return parseLongSet(raw);
+        }, Set.of(), "findDirectMessageIdsBefore: sessionId=" + sessionId + ", cursor=" + cursorMessageId);
     }
 
-    public void deleteMessageData(Long messageId) {
-        if (messageId == null) return;
+    public void evictDirectMessage(Long messageId) {
+        if (messageId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> dmRedisTemplate.delete(RedisKey.DIRECT_MESSAGE_DATA.build(messageId)),
-                "deleteMessageData: messageId=" + messageId
+                "evictDirectMessage: messageId=" + messageId
         );
     }
 }

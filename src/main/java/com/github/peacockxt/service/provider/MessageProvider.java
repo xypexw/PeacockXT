@@ -7,7 +7,7 @@ import com.github.peacockxt.repository.implementation.MessageRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -21,7 +21,7 @@ public class MessageProvider {
         if (messageId == null) {
             return Optional.empty();
         }
-        CacheMessage cached = messageRedisDao.getMessageData(messageId);
+        CacheMessage cached = messageRedisDao.findMessage(messageId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class MessageProvider {
         }
 
         CacheMessage cacheMessage = toCacheMessage(entity);
-        messageRedisDao.saveMessagesBatch(Collections.singletonList(cacheMessage));
+        messageRedisDao.cacheMessages(List.of(cacheMessage));
         return Optional.of(cacheMessage);
     }
 

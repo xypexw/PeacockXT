@@ -20,7 +20,7 @@ public class CommentProvider {
         if (commentId == null) {
             return Optional.empty();
         }
-        CacheComment cached = commentRedisDao.getCommentData(commentId);
+        CacheComment cached = commentRedisDao.findComment(commentId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class CommentProvider {
         }
 
         CacheComment cacheComment = toCacheComment(comment);
-        commentRedisDao.saveCommentData(cacheComment);
+        commentRedisDao.cacheComment(cacheComment);
         return Optional.of(cacheComment);
     }
 

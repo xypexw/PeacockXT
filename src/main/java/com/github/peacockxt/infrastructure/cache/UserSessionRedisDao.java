@@ -4,17 +4,16 @@ import com.github.peacockxt.infrastructure.cache.models.CacheUser;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
 
 @Component
 @RequiredArgsConstructor
@@ -22,37 +21,36 @@ public class UserSessionRedisDao {
 
     private final RedisTemplate<String, CacheUser> userRedisTemplate;
     private final RedisTemplate<String, Long> userIdRedisTemplate;
-    private final RedisTemplate<String, String> stringRedisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
-
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
-    }
 
     // ==========================================
     // 1. USERNAME - USER_ID MAPPING
     // ==========================================
 
-    public void mapUsernameToId(String username, Long userId) {
-        if (username == null || userId == null) return;
+    public void cacheUsernameMapping(String username, Long userId) {
+        if (username == null || userId == null) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> userIdRedisTemplate.opsForValue().set(
                         RedisKey.USER_MAPPING_USERNAME.build(username),
                         userId,
                         addJitter(RedisKey.USER_MAPPING_USERNAME.getTtl())
                 ),
-                "mapUsernameToId: username=" + username + ", userId=" + userId
+                "cacheUsernameMapping: username=" + username + ", userId=" + userId
         );
     }
 
-    public Long getIdByUsername(String username) {
-        if (username == null) return null;
+    public Long findUserIdByUsername(String username) {
+        if (username == null) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> userIdRedisTemplate.opsForValue().get(RedisKey.USER_MAPPING_USERNAME.build(username)),
                 null,
-                "getIdByUsername: username=" + username
+                "findUserIdByUsername: username=" + username
         );
     }
 
@@ -60,52 +58,62 @@ public class UserSessionRedisDao {
     // 2. USER PROFILE CACHE
     // ==========================================
 
-    public boolean hasUserProfile(Long userId) {
-        if (userId == null) return false;
+    public boolean existsUserProfile(Long userId) {
+        if (userId == null) {
+            return false;
+        }
         return Boolean.TRUE.equals(redisGuard.safeRead(
                 () -> userRedisTemplate.hasKey(RedisKey.USER_PROFILE.build(userId)),
                 false,
-                "hasUserProfile: userId=" + userId
+                "existsUserProfile: userId=" + userId
         ));
     }
 
-    public void saveUserProfile(Long userId, CacheUser user) {
-        if (userId == null || user == null) return;
+    public void cacheUserProfile(CacheUser user) {
+        if (user == null || user.getUserId() == null) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> userRedisTemplate.opsForValue().set(
-                        RedisKey.USER_PROFILE.build(userId),
+                        RedisKey.USER_PROFILE.build(user.getUserId()),
                         user,
                         addJitter(RedisKey.USER_PROFILE.getTtl())
                 ),
-                "saveUserProfile: userId=" + userId
+                "cacheUserProfile: userId=" + user.getUserId()
         );
     }
 
-    public CacheUser getUserProfile(Long userId) {
-        if (userId == null) return null;
+    public CacheUser findUserProfile(Long userId) {
+        if (userId == null) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> userRedisTemplate.opsForValue().get(RedisKey.USER_PROFILE.build(userId)),
                 null,
-                "getUserProfile: userId=" + userId
+                "findUserProfile: userId=" + userId
         );
     }
 
-    public List<CacheUser> getUserProfileBatch(List<Long> userIds) {
-        if (userIds == null || userIds.isEmpty()) return Collections.emptyList();
+    public List<CacheUser> findUserProfiles(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
         return redisGuard.safeRead(() -> {
-            List<String> keys = new ArrayList<>(userIds.size());
-            for (Long userId : userIds) {
-                keys.add(RedisKey.USER_PROFILE.build(userId));
+            var keys = buildKeys(RedisKey.USER_PROFILE, userIds);
+            if (keys.isEmpty()) {
+                return List.of();
             }
-            List<CacheUser> cached = userRedisTemplate.opsForValue().multiGet(keys);
-            return cached == null ? Collections.emptyList() : cached;
-        }, Collections.emptyList(), "getUserProfileBatch: size=" + userIds.size());
+            var cached = userRedisTemplate.opsForValue().multiGet(keys);
+            return (cached == null || cached.isEmpty()) ? List.of() : cached;
+        }, List.of(), "findUserProfiles: size=" + userIds.size());
     }
 
-    public void saveUserProfileBatch(List<CacheUser> users) {
-        if (users == null || users.isEmpty()) return;
+    public void cacheUserProfiles(List<CacheUser> users) {
+        if (users == null || users.isEmpty()) {
+            return;
+        }
         redisGuard.safeWrite(() -> {
-            Map<String, CacheUser> profileMap = new HashMap<>(users.size());
+            var profileMap = HashMap.<String, CacheUser>newHashMap(users.size());
             for (CacheUser user : users) {
                 if (user != null && user.getUserId() != null) {
                     profileMap.put(RedisKey.USER_PROFILE.build(user.getUserId()), user);
@@ -116,14 +124,16 @@ public class UserSessionRedisDao {
                     profileMap,
                     addJitter(RedisKey.USER_PROFILE.getTtl())
             );
-        }, "saveUserProfileBatch: size=" + users.size());
+        }, "cacheUserProfiles: size=" + users.size());
     }
 
-    public void deleteUserProfile(Long userId) {
-        if (userId == null) return;
+    public void evictUserProfile(Long userId) {
+        if (userId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> userRedisTemplate.delete(RedisKey.USER_PROFILE.build(userId)),
-                "deleteUserProfile: userId=" + userId
+                "evictUserProfile: userId=" + userId
         );
     }
 
@@ -131,7 +141,10 @@ public class UserSessionRedisDao {
     // 3. SESSION & REFRESH TOKEN (AUTH)
     // ==========================================
 
-    public void saveSessionToken(long userId, String accessToken) {
+    public void saveSessionToken(Long userId, String accessToken) {
+        if (userId == null || accessToken == null || accessToken.isBlank()) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> stringRedisTemplate.opsForValue().set(
                         RedisKey.SESSION_TOKEN.build(accessToken),
@@ -143,6 +156,9 @@ public class UserSessionRedisDao {
     }
 
     public void saveRefreshToken(Long userId, String refreshToken) {
+        if (userId == null || refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> stringRedisTemplate.opsForValue().set(
                         RedisKey.REFRESH_TOKEN.build(refreshToken),
@@ -153,20 +169,26 @@ public class UserSessionRedisDao {
         );
     }
 
-    public String getUserIdByRefreshToken(String refreshToken) {
+    public String findUserIdByRefreshToken(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> stringRedisTemplate.opsForValue().get(RedisKey.REFRESH_TOKEN.build(refreshToken)),
                 null,
-                "getUserIdByRefreshToken"
+                "findUserIdByRefreshToken"
         );
     }
 
-    public Boolean hasSessionToken(String tokenKey) {
-        return redisGuard.safeRead(
+    public boolean existsSessionToken(String tokenKey) {
+        if (tokenKey == null || tokenKey.isBlank()) {
+            return false;
+        }
+        return Boolean.TRUE.equals(redisGuard.safeRead(
                 () -> stringRedisTemplate.hasKey(RedisKey.SESSION_TOKEN.build(tokenKey)),
                 false,
-                "hasSessionToken"
-        );
+                "existsSessionToken"
+        ));
     }
 
     // ==========================================
@@ -174,7 +196,9 @@ public class UserSessionRedisDao {
     // ==========================================
 
     public void markUserOnline(Long userId) {
-        if (userId == null) return;
+        if (userId == null) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> stringRedisTemplate.opsForValue().set(
                         RedisKey.USER_ONLINE.build(userId),
@@ -186,7 +210,9 @@ public class UserSessionRedisDao {
     }
 
     public boolean isUserOnline(Long userId) {
-        if (userId == null) return false;
+        if (userId == null) {
+            return false;
+        }
         return Boolean.TRUE.equals(redisGuard.safeRead(
                 () -> stringRedisTemplate.hasKey(RedisKey.USER_ONLINE.build(userId)),
                 false,
@@ -194,25 +220,34 @@ public class UserSessionRedisDao {
         ));
     }
 
-    public Set<Long> getOnlineUserIdsBatch(List<Long> userIds) {
-        if (userIds == null || userIds.isEmpty()) return Collections.emptySet();
+    public Set<Long> findOnlineUserIds(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Set.of();
+        }
         return redisGuard.safeRead(() -> {
-            List<String> keys = new ArrayList<>(userIds.size());
-            for (Long userId : userIds) {
-                keys.add(RedisKey.USER_ONLINE.build(userId));
+            var keys = buildKeys(RedisKey.USER_ONLINE, userIds);
+            if (keys.isEmpty()) {
+                return Set.of();
             }
-            List<String> values = stringRedisTemplate.opsForValue().multiGet(keys);
+            var values = stringRedisTemplate.opsForValue().multiGet(keys);
             if (values == null || values.isEmpty()) {
-                return Collections.emptySet();
+                return Set.of();
             }
-            Set<Long> onlineIds = new HashSet<>();
-            int limit = Math.min(userIds.size(), values.size());
-            for (int i = 0; i < limit; i++) {
-                if (values.get(i) != null) {
-                    onlineIds.add(userIds.get(i));
+            var onlineIds = HashSet.<Long>newHashSet(values.size());
+            int valueIndex = 0;
+            for (Long userId : userIds) {
+                if (userId == null) {
+                    continue;
                 }
+                if (valueIndex >= values.size()) {
+                    break;
+                }
+                if (values.get(valueIndex) != null) {
+                    onlineIds.add(userId);
+                }
+                valueIndex++;
             }
             return onlineIds;
-        }, Collections.emptySet(), "getOnlineUserIdsBatch: size=" + userIds.size());
+        }, Set.of(), "findOnlineUserIds: size=" + userIds.size());
     }
 }

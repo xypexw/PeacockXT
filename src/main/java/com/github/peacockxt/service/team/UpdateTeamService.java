@@ -86,12 +86,12 @@ public class UpdateTeamService {
         CacheTeam cacheTeam = TeamProvider.toCacheTeam(team);
         String newNormalizedName = team.getName() != null ? team.getName().trim().toLowerCase(Locale.ROOT) : null;
         Runnable syncCaches = () -> {
-            teamChannelRedisDao.saveTeamInfo(cacheTeam);
+            teamChannelRedisDao.cacheTeam(cacheTeam);
             if (oldNormalizedName != null && !oldNormalizedName.isBlank()) {
-                teamChannelRedisDao.deleteTeamSearchResult(oldNormalizedName);
+                teamChannelRedisDao.evictTeamSearchResult(oldNormalizedName);
             }
             if (newNormalizedName != null && !newNormalizedName.isBlank() && !newNormalizedName.equals(oldNormalizedName)) {
-                teamChannelRedisDao.deleteTeamSearchResult(newNormalizedName);
+                teamChannelRedisDao.evictTeamSearchResult(newNormalizedName);
             }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {

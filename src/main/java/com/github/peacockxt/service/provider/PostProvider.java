@@ -20,7 +20,7 @@ public class PostProvider {
         if (postId == null) {
             return Optional.empty();
         }
-        CachePost cached = postRedisDao.getPostData(postId);
+        CachePost cached = postRedisDao.findPost(postId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -31,7 +31,7 @@ public class PostProvider {
         }
 
         CachePost cachePost = toCachePost(post);
-        postRedisDao.savePostBatch(Collections.singletonList(cachePost));
+        postRedisDao.cachePosts(List.of(cachePost));
         return Optional.of(cachePost);
     }
 
@@ -48,7 +48,7 @@ public class PostProvider {
             return Collections.emptyMap();
         }
 
-        List<CachePost> cached = postRedisDao.getPostsBatch(uniqueIds);
+        List<CachePost> cached = postRedisDao.findPosts(uniqueIds);
         Map<Long, CachePost> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CachePost p : cached) {
@@ -74,7 +74,7 @@ public class PostProvider {
                 toCache.add(cachePost);
             }
             if (!toCache.isEmpty()) {
-                postRedisDao.savePostBatch(toCache);
+                postRedisDao.cachePosts(toCache);
             }
         }
 

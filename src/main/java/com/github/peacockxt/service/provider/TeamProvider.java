@@ -21,7 +21,7 @@ public class TeamProvider {
         if (teamId == null) {
             return Optional.empty();
         }
-        CacheTeam cached = teamChannelRedisDao.getTeamInfo(teamId);
+        CacheTeam cached = teamChannelRedisDao.findTeam(teamId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class TeamProvider {
         }
 
         CacheTeam cacheTeam = toCacheTeam(team);
-        teamChannelRedisDao.saveTeamInfo(cacheTeam);
+        teamChannelRedisDao.cacheTeam(cacheTeam);
         return Optional.of(cacheTeam);
     }
 
@@ -49,7 +49,7 @@ public class TeamProvider {
             return Collections.emptyMap();
         }
 
-        List<CacheTeam> cached = teamChannelRedisDao.getAllTeamInfo(uniqueIds);
+        List<CacheTeam> cached = teamChannelRedisDao.findTeams(uniqueIds);
         Map<Long, CacheTeam> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CacheTeam t : cached) {
@@ -77,7 +77,7 @@ public class TeamProvider {
                 }
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.saveTeamInfoBatch(toCache);
+                teamChannelRedisDao.cacheTeams(toCache);
             }
         }
 

@@ -66,9 +66,9 @@ public class CreateTeamService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.saveTeamInfo(cacheTeam);
+                teamChannelRedisDao.cacheTeam(cacheTeam);
                 if (isPublic) {
-                    teamChannelRedisDao.deleteTeamSearchResult(normalizedName);
+                    teamChannelRedisDao.evictTeamSearchResult(normalizedName);
                 }
             }
         });

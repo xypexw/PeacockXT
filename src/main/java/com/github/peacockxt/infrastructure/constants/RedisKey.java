@@ -68,7 +68,7 @@ public enum RedisKey {
     }
 
     public String build(Object... args) {
-        return String.format(this.pattern, args);
+        return this.pattern.formatted(args);
     }
 
     public DataType getKeyType() {

@@ -60,7 +60,7 @@ public class UpdateChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.deleteChannelInfo(channelId);
+                teamChannelRedisDao.evictChannel(channelId);
             }
         });
     }

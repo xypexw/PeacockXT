@@ -57,7 +57,7 @@ public class UpdatePostService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                postRedisDao.deletePostData(postId);
+                postRedisDao.evictPost(postId);
             }
         });
     }

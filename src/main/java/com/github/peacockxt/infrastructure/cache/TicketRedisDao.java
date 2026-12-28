@@ -9,11 +9,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.resolveTtl;
 
 /**
  * Centralized fail-closed Redis DAO for security-sensitive tickets and idempotency logs:
@@ -23,33 +24,6 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class TicketRedisDao {
-
-    /**
-     * Atomically validates and decrements {@code remainingUses} on a single invite ticket key.
-     * Relies on {@code teamId} and {@code createdBy} being serialized as JSON strings so Lua's
-     * 53-bit double precision never truncates 64-bit Snowflake IDs.
-     */
-    private static final DefaultRedisScript<String> CONSUME_INVITE_SCRIPT = new DefaultRedisScript<>(
-            """
-            local raw = redis.call('GET', KEYS[1])
-            if not raw then return nil end
-            local t = cjson.decode(raw)
-            local rem = t['remainingUses']
-            if rem == nil or rem == cjson.null then return raw end
-            if rem <= 0 then
-                redis.call('DEL', KEYS[1])
-                return nil
-            end
-            if rem == 1 then
-                redis.call('DEL', KEYS[1])
-                return raw
-            end
-            t['remainingUses'] = rem - 1
-            redis.call('SET', KEYS[1], cjson.encode(t), 'KEEPTTL')
-            return raw
-            """,
-            String.class
-    );
 
     private final RedisTemplate<String, CacheInviteTicket> inviteTicketRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
@@ -71,7 +45,7 @@ public class TicketRedisDao {
         );
     }
 
-    public CacheInviteTicket getInviteTicket(String code) {
+    public CacheInviteTicket findInviteTicket(String code) {
         if (code == null || code.isBlank()) {
             return null;
         }
@@ -83,7 +57,7 @@ public class TicketRedisDao {
             return null;
         }
         String rawJson = stringRedisTemplate.execute(
-                CONSUME_INVITE_SCRIPT,
+                RedisLuaScripts.CONSUME_INVITE_TICKET,
                 List.of(RedisKey.TEAM_INVITE_TICKET.build(code))
         );
         if (rawJson == null || rawJson.isBlank()) {
@@ -171,7 +145,7 @@ public class TicketRedisDao {
         }
     }
 
-    public String getCommittedUploadObject(String ticketId) {
+    public String findCommittedUploadObject(String ticketId) {
         if (ticketId == null || ticketId.isBlank()) {
             return null;
         }
@@ -204,11 +178,13 @@ public class TicketRedisDao {
         return RedisKey.IK_LOG.build(userId, method, url, idempotencyKey);
     }
 
-    public Boolean acquireIdempotencyLock(String ikKey, String initialStatus) {
-        return stringRedisTemplate.opsForValue().setIfAbsent(ikKey, initialStatus, RedisKey.IK_LOG.getTtl());
+    public boolean acquireIdempotencyLock(String ikKey, String initialStatus) {
+        return Boolean.TRUE.equals(
+                stringRedisTemplate.opsForValue().setIfAbsent(ikKey, initialStatus, RedisKey.IK_LOG.getTtl())
+        );
     }
 
-    public String getIdempotencyStatus(String ikKey) {
+    public String findIdempotencyStatus(String ikKey) {
         return stringRedisTemplate.opsForValue().get(ikKey);
     }
 
@@ -218,11 +194,5 @@ public class TicketRedisDao {
 
     public void deleteIdempotencyLog(String ikKey) {
         stringRedisTemplate.delete(ikKey);
-    }
-
-    private Duration resolveTtl(Duration requestedTtl, Duration defaultTtl) {
-        return (requestedTtl != null && !requestedTtl.isNegative() && !requestedTtl.isZero())
-                ? requestedTtl
-                : defaultTtl;
     }
 }

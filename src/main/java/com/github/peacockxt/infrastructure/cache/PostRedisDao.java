@@ -9,13 +9,18 @@ import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.formatLexId;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLongSet;
 
 @Component
 @RequiredArgsConstructor
@@ -23,177 +28,155 @@ public class PostRedisDao {
 
     private static final int MAX_INDEX_SIZE = 500;
 
-    private static final DefaultRedisScript<Long> ADD_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
-            "  redis.call('ZADD', KEYS[1], 0, ARGV[1]); " +
-            "  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2])); " +
-            "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])); " +
-            "  return 1; " +
-            "end; " +
-            "return 0;",
-            Long.class
-    );
-
     private final RedisTemplate<String, CachePost> postRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
+    public void cachePostAndIndex(Long teamId, CachePost post) {
+        if (teamId == null || post == null || post.getPostId() == null) {
+            return;
+        }
+
+        redisGuard.safeWrite(() -> {
+            Long postId = post.getPostId();
+
+            postRedisTemplate.opsForValue().set(
+                    RedisKey.POST_DATA.build(postId),
+                    post,
+                    addJitter(RedisKey.POST_DATA.getTtl())
+            );
+
+            String indexKey = RedisKey.TEAM_POST_INDEX.build(teamId);
+            Duration indexTtl = addJitter(RedisKey.TEAM_POST_INDEX.getTtl());
+            stringRedisTemplate.execute(
+                    RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                    List.of(indexKey),
+                    formatLexId(postId),
+                    String.valueOf(-(MAX_INDEX_SIZE + 1)),
+                    String.valueOf(indexTtl.getSeconds())
+            );
+        }, "cachePostAndIndex: teamId=" + teamId + ", postId=" + post.getPostId());
     }
 
-    private static String formatId(Long id) {
-        return String.format("%019d", id);
+    public void cachePosts(List<CachePost> posts) {
+        if (posts == null || posts.isEmpty()) {
+            return;
+        }
+
+        redisGuard.safeWrite(() -> {
+            var postMap = HashMap.<String, CachePost>newHashMap(posts.size());
+            for (CachePost post : posts) {
+                if (post != null && post.getPostId() != null) {
+                    postMap.put(RedisKey.POST_DATA.build(post.getPostId()), post);
+                }
+            }
+            redisBatch.multiSetWithTtl(
+                    postRedisTemplate,
+                    postMap,
+                    addJitter(RedisKey.POST_DATA.getTtl())
+            );
+        }, "cachePosts: size=" + posts.size());
     }
 
-    public void savePost(Long teamId, CachePost post) {
-        if (teamId == null || post == null || post.getPostId() == null) return;
-
-        redisGuard.safeWrite(
-                () -> {
-                    Long postId = post.getPostId();
-
-                    postRedisTemplate.opsForValue().set(
-                            RedisKey.POST_DATA.build(postId),
-                            post,
-                            addJitter(RedisKey.POST_DATA.getTtl())
-                    );
-
-                    String indexKey = RedisKey.TEAM_POST_INDEX.build(teamId);
-                    Duration indexTtl = addJitter(RedisKey.TEAM_POST_INDEX.getTtl());
-                    stringRedisTemplate.execute(
-                            ADD_IF_EXISTS_SCRIPT,
-                            Collections.singletonList(indexKey),
-                            formatId(postId),
-                            String.valueOf(-(MAX_INDEX_SIZE + 1)),
-                            String.valueOf(indexTtl.getSeconds())
-                    );
-                },
-                "savePost [PostId: " + post.getPostId() + "] for Team: " + teamId
-        );
-    }
-
-    public void savePostBatch(List<CachePost> posts) {
-        if (posts == null || posts.isEmpty()) return;
-
-        redisGuard.safeWrite(
-                () -> {
-                    Map<String, CachePost> postMap = new HashMap<>();
-                    for (CachePost post : posts) {
-                        if (post != null && post.getPostId() != null) {
-                            postMap.put(RedisKey.POST_DATA.build(post.getPostId()), post);
-                        }
-                    }
-                    redisBatch.multiSetWithTtl(
-                            postRedisTemplate,
-                            postMap,
-                            addJitter(RedisKey.POST_DATA.getTtl())
-                    );
-                },
-                "savePostBatch for " + posts.size() + " posts"
-        );
-    }
-
-    public CachePost getPostData(Long postId) {
-        if (postId == null) return null;
+    public CachePost findPost(Long postId) {
+        if (postId == null) {
+            return null;
+        }
         return redisGuard.safeRead(
                 () -> postRedisTemplate.opsForValue().get(RedisKey.POST_DATA.build(postId)),
                 null,
-                "getPostData for PostId: " + postId
+                "findPost: postId=" + postId
         );
     }
 
-    public List<CachePost> getPostsBatch(List<Long> postIds) {
-        if (postIds == null || postIds.isEmpty()) return Collections.emptyList();
+    public List<CachePost> findPosts(List<Long> postIds) {
+        if (postIds == null || postIds.isEmpty()) {
+            return List.of();
+        }
 
-        return redisGuard.safeRead(
-                () -> {
-                    List<String> keys = postIds.stream()
-                            .map(RedisKey.POST_DATA::build)
-                            .collect(Collectors.toList());
-
-                    List<CachePost> posts = postRedisTemplate.opsForValue().multiGet(keys);
-                    if (posts == null || posts.isEmpty()) return Collections.emptyList();
-                    return posts;
-                },
-                Collections.emptyList(),
-                "getPostsBatch for " + postIds.size() + " posts"
-        );
+        return redisGuard.safeRead(() -> {
+            var keys = buildKeys(RedisKey.POST_DATA, postIds);
+            if (keys.isEmpty()) {
+                return List.of();
+            }
+            var posts = postRedisTemplate.opsForValue().multiGet(keys);
+            return (posts == null || posts.isEmpty()) ? List.of() : posts;
+        }, List.of(), "findPosts: size=" + postIds.size());
     }
 
-    public Set<Long> getPostIdsBeforeCursor(Long teamId, Long cursorPostId, int limit) {
-        if (teamId == null || limit <= 0) return Collections.emptySet();
+    public Set<Long> findPostIdsBefore(Long teamId, Long cursorPostId, int limit) {
+        if (teamId == null || limit <= 0) {
+            return Set.of();
+        }
 
-        return redisGuard.safeRead(
-                () -> {
-                    String indexKey = RedisKey.TEAM_POST_INDEX.build(teamId);
-                    Set<String> raw;
-                    if (cursorPostId == null) {
-                        raw = stringRedisTemplate.opsForZSet().reverseRange(indexKey, 0, limit - 1);
-                    } else {
-                        raw = stringRedisTemplate.opsForZSet().reverseRangeByLex(
-                                indexKey,
-                                Range.leftUnbounded(Range.Bound.exclusive(formatId(cursorPostId))),
-                                Limit.limit().count(limit)
-                        );
-                    }
-                    if (raw == null || raw.isEmpty()) return Collections.emptySet();
-                    Set<Long> result = new LinkedHashSet<>(raw.size());
-                    for (String s : raw) {
-                        result.add(Long.parseLong(s));
-                    }
-                    return result;
-                },
-                Collections.emptySet(),
-                "getPostIdsBeforeCursor for Team: " + teamId + " Limit: " + limit
-        );
+        return redisGuard.safeRead(() -> {
+            String indexKey = RedisKey.TEAM_POST_INDEX.build(teamId);
+            Set<String> raw;
+            if (cursorPostId == null) {
+                raw = stringRedisTemplate.opsForZSet().reverseRange(indexKey, 0, limit - 1);
+            } else {
+                raw = stringRedisTemplate.opsForZSet().reverseRangeByLex(
+                        indexKey,
+                        Range.leftUnbounded(Range.Bound.exclusive(formatLexId(cursorPostId))),
+                        Limit.limit().count(limit)
+                );
+            }
+            return parseLongSet(raw);
+        }, Set.of(), "findPostIdsBefore: teamId=" + teamId + ", cursor=" + cursorPostId);
     }
 
-    public void deletePostData(Long postId) {
-        if (postId == null) return;
+    public void evictPost(Long postId) {
+        if (postId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> postRedisTemplate.delete(RedisKey.POST_DATA.build(postId)),
-                "deletePostData for PostId: " + postId
+                "evictPost: postId=" + postId
         );
     }
 
-    public void deletePostIndex(Long teamId, Long postId) {
-        if (teamId == null || postId == null) return;
+    public void removePostFromIndex(Long teamId, Long postId) {
+        if (teamId == null || postId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
-                () -> stringRedisTemplate.opsForZSet().remove(RedisKey.TEAM_POST_INDEX.build(teamId), formatId(postId)),
-                "remove postId : " + postId + " for Team: " + teamId
+                () -> stringRedisTemplate.opsForZSet().remove(
+                        RedisKey.TEAM_POST_INDEX.build(teamId),
+                        formatLexId(postId)
+                ),
+                "removePostFromIndex: teamId=" + teamId + ", postId=" + postId
         );
     }
 
-    public void deleteTeamPostIndex(Long teamId) {
-        if (teamId == null) return;
+    public void evictTeamPostIndex(Long teamId) {
+        if (teamId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> stringRedisTemplate.delete(RedisKey.TEAM_POST_INDEX.build(teamId)),
-                "deleteTeamPostIndex for Team: " + teamId
+                "evictTeamPostIndex: teamId=" + teamId
         );
     }
 
-    public void savePostIndexes(List<Long> postIds, Long teamId) {
+    public void cacheTeamPostIndex(Long teamId, List<Long> postIds) {
         if (teamId == null || postIds == null || postIds.isEmpty()) {
             return;
         }
 
         redisGuard.safeWrite(() -> {
             String key = RedisKey.TEAM_POST_INDEX.build(teamId);
-            Set<ZSetOperations.TypedTuple<String>> tuples = new HashSet<>(postIds.size());
+            var tuples = HashSet.<ZSetOperations.TypedTuple<String>>newHashSet(postIds.size());
             for (Long postId : postIds) {
                 if (postId != null) {
-                    tuples.add(new DefaultTypedTuple<>(formatId(postId), 0.0));
+                    tuples.add(new DefaultTypedTuple<>(formatLexId(postId), 0.0));
                 }
             }
-
             if (!tuples.isEmpty()) {
                 stringRedisTemplate.opsForZSet().add(key, tuples);
                 stringRedisTemplate.opsForZSet().removeRange(key, 0, -(MAX_INDEX_SIZE + 1));
                 stringRedisTemplate.expire(key, addJitter(RedisKey.TEAM_POST_INDEX.getTtl()));
             }
-        }, "savePostIndexes for Team: " + teamId);
+        }, "cacheTeamPostIndex: teamId=" + teamId + ", size=" + postIds.size());
     }
 }

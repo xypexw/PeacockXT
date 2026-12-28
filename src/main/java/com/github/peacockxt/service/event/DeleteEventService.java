@@ -55,7 +55,7 @@ public class DeleteEventService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                eventRedisDao.deleteEvent(teamId, eventId);
+                eventRedisDao.evictEventAndIndex(teamId, eventId);
             }
         });
     }

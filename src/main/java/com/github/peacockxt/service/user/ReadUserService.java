@@ -74,7 +74,7 @@ public class ReadUserService {
         }
 
         String normalized = username.trim().toLowerCase(Locale.ROOT);
-        Long cachedUserId = userSessionRedisDao.getIdByUsername(normalized);
+        Long cachedUserId = userSessionRedisDao.findUserIdByUsername(normalized);
         if (cachedUserId != null) {
             return getUserById(requesterId, cachedUserId);
         }
@@ -85,14 +85,14 @@ public class ReadUserService {
         }
 
         CacheUser cacheUser = UserProvider.toCacheUser(entity);
-        userSessionRedisDao.mapUsernameToId(normalized, cacheUser.getUserId());
-        userSessionRedisDao.saveUserProfile(cacheUser.getUserId(), cacheUser);
+        userSessionRedisDao.cacheUsernameMapping(normalized, cacheUser.getUserId());
+        userSessionRedisDao.cacheUserProfile(cacheUser);
 
         return toResponse(cacheUser, requesterId);
     }
 
     private List<UserResponse> loadAndMapUsers(Long requesterId, List<Long> uniqueIds) {
-        List<CacheUser> cachedUsers = userSessionRedisDao.getUserProfileBatch(uniqueIds);
+        List<CacheUser> cachedUsers = userSessionRedisDao.findUserProfiles(uniqueIds);
         Map<Long, CacheUser> userMap = new HashMap<>(uniqueIds.size());
         if (cachedUsers != null) {
             for (CacheUser cached : cachedUsers) {
@@ -121,7 +121,7 @@ public class ReadUserService {
                 toCache.add(cacheUser);
             }
             if (!toCache.isEmpty()) {
-                userSessionRedisDao.saveUserProfileBatch(toCache);
+                userSessionRedisDao.cacheUserProfiles(toCache);
             }
         }
 

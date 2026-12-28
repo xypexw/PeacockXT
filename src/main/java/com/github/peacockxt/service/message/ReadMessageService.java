@@ -43,7 +43,7 @@ public class ReadMessageService {
     }
 
     private List<Long> getMessageIndex(Long channelId, Long cursorId) {
-        Set<Long> messageIds = messageRedisDao.getMessageIdsBeforeCursor(channelId, cursorId, LIMIT_PAGE_SIZE);
+        Set<Long> messageIds = messageRedisDao.findMessageIdsBefore(channelId, cursorId, LIMIT_PAGE_SIZE);
         if (messageIds != null && !messageIds.isEmpty()) {
             return new ArrayList<>(messageIds);
         }
@@ -53,7 +53,7 @@ public class ReadMessageService {
             if (indexes == null || indexes.isEmpty()) {
                 return Collections.emptyList();
             }
-            messageRedisDao.saveMessageIdsBatch(channelId, indexes);
+            messageRedisDao.cacheChannelMessageIndex(channelId, indexes);
             return indexes.subList(0, Math.min(LIMIT_PAGE_SIZE, indexes.size()));
         } else {
             List<Long> indexes = messageRepository.findMessageIdsByChannelIdBeforeCursor(channelId, cursorId, LIMIT_PAGE_PROVIDER);
@@ -66,7 +66,7 @@ public class ReadMessageService {
             return Collections.emptyList();
         }
 
-        List<CacheMessage> cached = messageRedisDao.getMessagesBatch(messageIds);
+        List<CacheMessage> cached = messageRedisDao.findMessages(messageIds);
         Map<Long, CacheMessage> messagePool = new HashMap<>(messageIds.size());
         if (cached != null) {
             for (CacheMessage m : cached) {
@@ -92,7 +92,7 @@ public class ReadMessageService {
                 toCache.add(cacheMessage);
             }
             if (!toCache.isEmpty()) {
-                messageRedisDao.saveMessagesBatch(toCache);
+                messageRedisDao.cacheMessages(toCache);
             }
         }
 

@@ -47,8 +47,8 @@ public class CreateChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.addChannelToTeam(teamId, channel.getChannelId());
-                teamChannelRedisDao.saveChannelInfo(channel.getChannelId(), cacheChannel);
+                teamChannelRedisDao.indexTeamChannel(teamId, channel.getChannelId());
+                teamChannelRedisDao.cacheChannel(cacheChannel);
             }
         });
     }

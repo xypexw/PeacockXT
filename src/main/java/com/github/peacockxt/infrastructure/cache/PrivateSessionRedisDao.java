@@ -7,112 +7,115 @@ import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.addJitter;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.buildKeys;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.formatLexId;
+import static com.github.peacockxt.infrastructure.cache.RedisCacheUtils.parseLongSet;
 
 @Component
 @RequiredArgsConstructor
 public class PrivateSessionRedisDao {
 
-    private static final int MAX_INDEX_SIZE = 1000;
-
-    private static final DefaultRedisScript<Long> ADD_IF_EXISTS_SCRIPT = new DefaultRedisScript<>(
-            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
-            "  redis.call('ZADD', KEYS[1], 0, ARGV[1]); " +
-            "  redis.call('ZREMRANGEBYRANK', KEYS[1], 0, tonumber(ARGV[2])); " +
-            "  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])); " +
-            "  return 1; " +
-            "end; " +
-            "return 0;",
-            Long.class
-    );
+    private static final int MAX_INDEX_SIZE = 1_000;
 
     private final RedisTemplate<String, CachePrivateSession> privateSessionRedisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedisBatch redisBatch;
     private final RedisOperationGuard redisGuard;
 
-    private Duration addJitter(Duration baseTtl) {
-        if (baseTtl == null) return null;
-        return baseTtl.plusSeconds(ThreadLocalRandom.current().nextLong(1800));
-    }
-
-    private static String formatId(Long id) {
-        return String.format("%019d", id);
-    }
-
-    public void saveSessionInfo(Long sessionId, CachePrivateSession session) {
-        if (sessionId == null || session == null) return;
+    public void cacheSession(CachePrivateSession session) {
+        if (session == null || session.getId() == null) {
+            return;
+        }
         redisGuard.safeWrite(
                 () -> privateSessionRedisTemplate.opsForValue().set(
-                        RedisKey.PRIVATE_SESSION_INFO.build(sessionId),
+                        RedisKey.PRIVATE_SESSION_INFO.build(session.getId()),
                         session,
                         addJitter(RedisKey.PRIVATE_SESSION_INFO.getTtl())
                 ),
-                "saveSessionInfo: sessionId=" + sessionId
+                "cacheSession: sessionId=" + session.getId()
         );
     }
 
-    public void addSessionToReceiverIdAndConnectorId(Long receiverId, Long connectorId, Long sessionId) {
-        if (receiverId == null || connectorId == null || sessionId == null) return;
+    public CachePrivateSession findSession(Long sessionId) {
+        if (sessionId == null) {
+            return null;
+        }
+        return redisGuard.safeRead(
+                () -> privateSessionRedisTemplate.opsForValue().get(RedisKey.PRIVATE_SESSION_INFO.build(sessionId)),
+                null,
+                "findSession: sessionId=" + sessionId
+        );
+    }
+
+    public void indexSessionForParticipants(Long receiverId, Long connectorId, Long sessionId) {
+        if (receiverId == null || connectorId == null || sessionId == null) {
+            return;
+        }
         redisGuard.safeWrite(() -> {
             Duration indexTtl = addJitter(RedisKey.USER_INBOX_INDEX.getTtl());
-            String formattedId = formatId(sessionId);
+            String formattedId = formatLexId(sessionId);
             String trimArg = String.valueOf(-(MAX_INDEX_SIZE + 1));
             String ttlArg = String.valueOf(indexTtl.getSeconds());
 
             stringRedisTemplate.execute(
-                    ADD_IF_EXISTS_SCRIPT,
-                    Collections.singletonList(RedisKey.USER_INBOX_INDEX.build(receiverId)),
+                    RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                    List.of(RedisKey.USER_INBOX_INDEX.build(receiverId)),
                     formattedId, trimArg, ttlArg
             );
             if (!receiverId.equals(connectorId)) {
                 stringRedisTemplate.execute(
-                        ADD_IF_EXISTS_SCRIPT,
-                        Collections.singletonList(RedisKey.USER_INBOX_INDEX.build(connectorId)),
+                        RedisLuaScripts.ZSET_ADD_IF_EXISTS,
+                        List.of(RedisKey.USER_INBOX_INDEX.build(connectorId)),
                         formattedId, trimArg, ttlArg
                 );
             }
-        }, "addSessionToReceiverIdAndConnectorId: sessionId=" + sessionId);
+        }, "indexSessionForParticipants: sessionId=" + sessionId);
     }
 
-    public Set<Long> getAllSessionInbox(Long userId) {
-        if (userId == null) return Collections.emptySet();
+    public Set<Long> findUserInboxSessionIds(Long userId) {
+        if (userId == null) {
+            return Set.of();
+        }
         return redisGuard.safeRead(() -> {
-            Set<String> raw = stringRedisTemplate.opsForZSet().reverseRange(RedisKey.USER_INBOX_INDEX.build(userId), 0, -1);
-            if (raw == null || raw.isEmpty()) return Collections.emptySet();
-            Set<Long> result = new LinkedHashSet<>(raw.size());
-            for (String s : raw) {
-                result.add(Long.parseLong(s));
-            }
-            return result;
-        }, Collections.emptySet(), "getAllSessionInbox: userId=" + userId);
+            Set<String> raw = stringRedisTemplate.opsForZSet()
+                    .reverseRange(RedisKey.USER_INBOX_INDEX.build(userId), 0, -1);
+            return parseLongSet(raw);
+        }, Set.of(), "findUserInboxSessionIds: userId=" + userId);
     }
 
-    public List<CachePrivateSession> getSessionBatch(List<Long> sessionIds) {
-        if (sessionIds == null || sessionIds.isEmpty()) return Collections.emptyList();
+    public List<CachePrivateSession> findSessions(List<Long> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return List.of();
+        }
         return redisGuard.safeRead(() -> {
-            List<String> keys = new ArrayList<>(sessionIds.size());
-            for (Long id : sessionIds) {
-                keys.add(RedisKey.PRIVATE_SESSION_INFO.build(id));
+            var keys = buildKeys(RedisKey.PRIVATE_SESSION_INFO, sessionIds);
+            if (keys.isEmpty()) {
+                return List.of();
             }
-            List<CachePrivateSession> result = privateSessionRedisTemplate.opsForValue().multiGet(keys);
-            return (result == null || result.isEmpty()) ? Collections.emptyList() : result;
-        }, Collections.emptyList(), "getSessionBatch: size=" + sessionIds.size());
+            var result = privateSessionRedisTemplate.opsForValue().multiGet(keys);
+            return (result == null || result.isEmpty()) ? List.of() : result;
+        }, List.of(), "findSessions: size=" + sessionIds.size());
     }
 
-    public void saveAllSessionIdsToInbox(Long userId, List<Long> sessionIds) {
-        if (userId == null || sessionIds == null || sessionIds.isEmpty()) return;
+    public void cacheUserInboxIndex(Long userId, List<Long> sessionIds) {
+        if (userId == null || sessionIds == null || sessionIds.isEmpty()) {
+            return;
+        }
         redisGuard.safeWrite(() -> {
             String key = RedisKey.USER_INBOX_INDEX.build(userId);
-            Set<ZSetOperations.TypedTuple<String>> tuples = new HashSet<>(sessionIds.size());
+            var tuples = HashSet.<ZSetOperations.TypedTuple<String>>newHashSet(sessionIds.size());
             for (Long id : sessionIds) {
                 if (id != null) {
-                    tuples.add(new DefaultTypedTuple<>(formatId(id), 0.0));
+                    tuples.add(new DefaultTypedTuple<>(formatLexId(id), 0.0));
                 }
             }
             if (!tuples.isEmpty()) {
@@ -120,28 +123,35 @@ public class PrivateSessionRedisDao {
                 stringRedisTemplate.opsForZSet().removeRange(key, 0, -(MAX_INDEX_SIZE + 1));
                 stringRedisTemplate.expire(key, addJitter(RedisKey.USER_INBOX_INDEX.getTtl()));
             }
-        }, "saveAllSessionIdsToInbox: userId=" + userId + ", size=" + sessionIds.size());
+        }, "cacheUserInboxIndex: userId=" + userId + ", size=" + sessionIds.size());
     }
 
-    public void saveSessionInfoBatch(List<CachePrivateSession> sessions) {
-        if (sessions == null || sessions.isEmpty()) return;
+    public void cacheSessions(List<CachePrivateSession> sessions) {
+        if (sessions == null || sessions.isEmpty()) {
+            return;
+        }
         redisGuard.safeWrite(() -> {
-            Map<String, CachePrivateSession> map = new HashMap<>();
-            for (CachePrivateSession privateSession : sessions) {
-                if (privateSession != null && privateSession.getId() != null) {
-                    map.put(RedisKey.PRIVATE_SESSION_INFO.build(privateSession.getId()), privateSession);
+            var sessionMap = HashMap.<String, CachePrivateSession>newHashMap(sessions.size());
+            for (CachePrivateSession session : sessions) {
+                if (session != null && session.getId() != null) {
+                    sessionMap.put(RedisKey.PRIVATE_SESSION_INFO.build(session.getId()), session);
                 }
             }
-            Duration timeToLive = addJitter(RedisKey.PRIVATE_SESSION_INFO.getTtl());
-            redisBatch.multiSetWithTtl(privateSessionRedisTemplate, map, timeToLive);
-        }, "saveSessionInfoBatch: size=" + sessions.size());
+            redisBatch.multiSetWithTtl(
+                    privateSessionRedisTemplate,
+                    sessionMap,
+                    addJitter(RedisKey.PRIVATE_SESSION_INFO.getTtl())
+            );
+        }, "cacheSessions: size=" + sessions.size());
     }
 
-    public void deleteSessionData(Long sessionId) {
-        if (sessionId == null) return;
+    public void evictSession(Long sessionId) {
+        if (sessionId == null) {
+            return;
+        }
         redisGuard.safeInvalidate(
                 () -> privateSessionRedisTemplate.delete(RedisKey.PRIVATE_SESSION_INFO.build(sessionId)),
-                "deleteSessionData: sessionId=" + sessionId
+                "evictSession: sessionId=" + sessionId
         );
     }
 }

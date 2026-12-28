@@ -20,9 +20,9 @@ public class PrivateSessionProvider {
         if (sessionId == null) {
             return Optional.empty();
         }
-        List<CachePrivateSession> cached = privateSessionRedisDao.getSessionBatch(Collections.singletonList(sessionId));
-        if (cached != null && !cached.isEmpty() && cached.get(0) != null) {
-            return Optional.of(cached.get(0));
+        CachePrivateSession cached = privateSessionRedisDao.findSession(sessionId);
+        if (cached != null) {
+            return Optional.of(cached);
         }
 
         PrivateSession entity = privateSessionRepository.findById(sessionId).orElse(null);
@@ -31,7 +31,7 @@ public class PrivateSessionProvider {
         }
 
         CachePrivateSession cacheSession = toCachePrivateSession(entity);
-        privateSessionRedisDao.saveSessionInfo(sessionId, cacheSession);
+        privateSessionRedisDao.cacheSession(cacheSession);
         return Optional.of(cacheSession);
     }
 
@@ -48,7 +48,7 @@ public class PrivateSessionProvider {
             return Collections.emptyMap();
         }
 
-        List<CachePrivateSession> cached = privateSessionRedisDao.getSessionBatch(uniqueIds);
+        List<CachePrivateSession> cached = privateSessionRedisDao.findSessions(uniqueIds);
         Map<Long, CachePrivateSession> pool = new HashMap<>(uniqueIds.size());
         if (cached != null) {
             for (CachePrivateSession s : cached) {
@@ -74,7 +74,7 @@ public class PrivateSessionProvider {
                 toCache.add(cacheSession);
             }
             if (!toCache.isEmpty()) {
-                privateSessionRedisDao.saveSessionInfoBatch(toCache);
+                privateSessionRedisDao.cacheSessions(toCache);
             }
         }
 

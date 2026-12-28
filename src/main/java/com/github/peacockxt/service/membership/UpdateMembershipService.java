@@ -56,7 +56,7 @@ public class UpdateMembershipService {
         membershipRepository.save(target);
 
         Long targetUserId = target.getUserId();
-        afterCommit(() -> membershipRedisDao.removeMembershipByUserAndTeam(targetUserId, teamId));
+        afterCommit(() -> membershipRedisDao.evictMembership(targetUserId, teamId));
     }
 
     /**
@@ -83,9 +83,9 @@ public class UpdateMembershipService {
         CacheMembership cacheMembership = MembershipProvider.toCacheMembership(saved);
         Long targetUserId = saved.getUserId();
         afterCommit(() -> {
-            membershipRedisDao.saveMembershipByUserAndTeam(cacheMembership);
-            membershipRedisDao.addUserToTeamIndex(targetUserId, teamId);
-            membershipRedisDao.addTeamToUserIndex(teamId, targetUserId);
+            membershipRedisDao.cacheMembership(cacheMembership);
+            membershipRedisDao.indexTeamMember(teamId, targetUserId);
+            membershipRedisDao.indexUserTeam(targetUserId, teamId);
         });
 
         return MembershipResponse.builder()

@@ -69,9 +69,9 @@ public class DeleteChannelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                teamChannelRedisDao.deleteChannelInfo(channelId);
-                teamChannelRedisDao.removeChannelIndexFromTeam(teamId, channelId);
-                messageRedisDao.deleteChannelMsgIndex(channelId);
+                teamChannelRedisDao.evictChannel(channelId);
+                teamChannelRedisDao.removeChannelFromIndex(teamId, channelId);
+                messageRedisDao.evictChannelMessageIndex(channelId);
             }
         });
     }

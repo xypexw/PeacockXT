@@ -59,7 +59,7 @@ public class CreateMessageService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                messageRedisDao.saveMessage(channelId, cacheMessage);
+                messageRedisDao.cacheMessageAndIndex(channelId, cacheMessage);
             }
         });
     }

@@ -61,8 +61,8 @@ public class DeleteCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.deleteCommentData(commentId);
-                commentRedisDao.deleteCommentIndex(postId, commentId);
+                commentRedisDao.evictComment(commentId);
+                commentRedisDao.removeCommentFromIndex(postId, commentId);
             }
         });
     }

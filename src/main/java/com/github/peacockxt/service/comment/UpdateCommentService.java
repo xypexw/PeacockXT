@@ -55,7 +55,7 @@ public class UpdateCommentService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                commentRedisDao.deleteCommentData(commentId);
+                commentRedisDao.evictComment(commentId);
             }
         });
     }

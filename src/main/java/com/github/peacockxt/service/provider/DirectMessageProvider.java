@@ -7,7 +7,7 @@ import com.github.peacockxt.repository.implementation.DirectMessageRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -21,7 +21,7 @@ public class DirectMessageProvider {
         if (messageId == null) {
             return Optional.empty();
         }
-        CacheDirectMessage cached = directMessageRedisDao.getMessageData(messageId);
+        CacheDirectMessage cached = directMessageRedisDao.findDirectMessage(messageId);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -32,7 +32,7 @@ public class DirectMessageProvider {
         }
 
         CacheDirectMessage cacheDm = toCacheDirectMessage(entity);
-        directMessageRedisDao.multiSetMessageData(Collections.singletonList(cacheDm));
+        directMessageRedisDao.cacheDirectMessages(List.of(cacheDm));
         return Optional.of(cacheDm);
     }
 

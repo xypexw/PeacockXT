@@ -71,14 +71,14 @@ public class DeleteTeamService {
     }
 
     private void evictTeamCaches(Long teamId, String normalizedName) {
-        teamChannelRedisDao.deleteTeamInfo(teamId);
+        teamChannelRedisDao.evictTeam(teamId);
         if (normalizedName != null && !normalizedName.isBlank()) {
-            teamChannelRedisDao.deleteTeamSearchResult(normalizedName);
+            teamChannelRedisDao.evictTeamSearchResult(normalizedName);
         }
-        teamChannelRedisDao.removeAllChannelIndexesInTeam(teamId);
-        postRedisDao.deleteTeamPostIndex(teamId);
-        eventRedisDao.deleteTeamEventIndex(teamId);
-        emojiRedisDao.deleteAllTeamEmojis(teamId);
+        teamChannelRedisDao.evictTeamChannelIndex(teamId);
+        postRedisDao.evictTeamPostIndex(teamId);
+        eventRedisDao.evictTeamEventIndex(teamId);
+        emojiRedisDao.evictTeamEmojis(teamId);
     }
 
     InternalEvent<TeamPayload> internalEventBuilder(Team team) {

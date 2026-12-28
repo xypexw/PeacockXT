@@ -38,7 +38,7 @@ public class ReadChannelService {
     }
 
     List<Long> getChannelIds(Long teamId, Long cursorId) {
-        Set<Long> cachedChannelIds = teamChannelRedisDao.getChannelIdsBeforeCursor(teamId, cursorId, PAGE_LIMIT);
+        Set<Long> cachedChannelIds = teamChannelRedisDao.findChannelIdsBefore(teamId, cursorId, PAGE_LIMIT);
         if (cachedChannelIds != null && !cachedChannelIds.isEmpty()) {
             return new ArrayList<>(cachedChannelIds);
         }
@@ -49,7 +49,7 @@ public class ReadChannelService {
             if (idList == null || idList.isEmpty()) {
                 return Collections.emptyList();
             }
-            teamChannelRedisDao.saveChannelIndexesBatch(teamId, idList);
+            teamChannelRedisDao.cacheTeamChannelIndex(teamId, idList);
             return idList.subList(0, Math.min(idList.size(), PAGE_LIMIT));
         } else {
             Pageable pageable = PageRequest.of(0, PAGE_LIMIT);
@@ -63,7 +63,7 @@ public class ReadChannelService {
             return Collections.emptyList();
         }
 
-        List<CacheChannel> cached = teamChannelRedisDao.multiGetChannelInfo(channelIds);
+        List<CacheChannel> cached = teamChannelRedisDao.findChannels(channelIds);
         Map<Long, CacheChannel> channelPool = new HashMap<>(channelIds.size());
         if (cached != null) {
             for (CacheChannel c : cached) {
@@ -89,7 +89,7 @@ public class ReadChannelService {
                 toCache.add(cacheChannel);
             }
             if (!toCache.isEmpty()) {
-                teamChannelRedisDao.multiSetChannelInfo(toCache);
+                teamChannelRedisDao.cacheChannels(toCache);
             }
         }
 
