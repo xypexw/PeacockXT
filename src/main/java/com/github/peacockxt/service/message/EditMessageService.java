@@ -4,6 +4,9 @@ import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.MessagePayload;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -53,7 +56,13 @@ public class EditMessageService {
 
         localEventDispatcher.dispatchToRabbitMQ(internalEventBuilder(message, channelId));
 
-        log.debug("Message persisted to DB: messageId={}", message.getMessageId());
+        if (log.isDebugEnabled()) {
+            LoggingStandard.MESSAGE_PERSISTED
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_MESSAGE_ID, message.getMessageId())
+                    .addKeyValue(Field.LABEL_OPERATION, "edit")
+                    .log("Message edit persisted to database");
+        }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

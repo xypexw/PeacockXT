@@ -3,6 +3,9 @@ package com.github.peacockxt.controller;
 import com.github.peacockxt.annotation.Idempotent;
 import com.github.peacockxt.dto.request.updaterequest.UpdateUserProfileRequest;
 import com.github.peacockxt.dto.response.UserResponse;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.user.ReadUserService;
 import com.github.peacockxt.service.user.UserProfileService;
 import jakarta.validation.Valid;
@@ -56,9 +59,15 @@ public class UserController {
             @RequestHeader(value = "X-User-Id", required = false) Long requesterId,
             @PathVariable Long userId
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         UserResponse response = readUserService.getUserById(requesterId, userId);
-        log.debug("Read single user completed in {} ms", System.currentTimeMillis() - startTime);
+        if (log.isDebugEnabled()) {
+            LoggingStandard.USER_READ
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_TARGET_USER_ID, userId)
+                    .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                    .log("Read single user profile");
+        }
         return ResponseEntity.ok(response);
     }
 
@@ -68,9 +77,16 @@ public class UserController {
             @RequestHeader(value = "X-User-Id", required = false) Long requesterId,
             @RequestParam List<Long> userIds
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         List<UserResponse> responses = readUserService.getUsersByIds(requesterId, userIds);
-        log.debug("Read bulk users completed in {} ms", System.currentTimeMillis() - startTime);
+        if (log.isDebugEnabled()) {
+            LoggingStandard.USER_BATCH_READ
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_BATCH_SIZE, userIds != null ? userIds.size() : 0)
+                    .addKeyValue(Field.LABEL_RESULT_COUNT, responses.size())
+                    .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                    .log("Read bulk user profiles");
+        }
         return ResponseEntity.ok(responses);
     }
 }

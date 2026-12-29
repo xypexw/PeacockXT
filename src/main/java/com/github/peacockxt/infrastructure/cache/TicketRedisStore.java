@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.infrastructure.cache.models.CacheInviteTicket;
 import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -103,7 +106,11 @@ public class TicketRedisStore {
         try {
             return Long.parseLong(userIdRaw.trim());
         } catch (NumberFormatException e) {
-            log.warn("Malformed userId in WS ticket [{}]: {}", ticket, userIdRaw);
+            LoggingStandard.TICKET_WS_MALFORMED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_TICKET_TYPE, "ws_ticket")
+                    .addKeyValue(Field.LABEL_REASON, "malformed_user_id")
+                    .log("Malformed user ID in WebSocket ticket payload");
             return null;
         }
     }
@@ -140,7 +147,12 @@ public class TicketRedisStore {
         try {
             return objectMapper.readValue(rawJson, CacheUploadTicket.class);
         } catch (Exception e) {
-            log.error("Corrupted upload ticket JSON for [{}]: {}", ticketId, e.getMessage());
+            LoggingStandard.TICKET_UPLOAD_CORRUPTED
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_TICKET_TYPE, "upload_ticket")
+                    .addKeyValue(Field.LABEL_TICKET_ID, ticketId)
+                    .setCause(e)
+                    .log("Corrupted upload ticket JSON");
             return null;
         }
     }

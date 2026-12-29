@@ -3,6 +3,9 @@ package com.github.peacockxt.security.oauth2;
 import com.github.peacockxt.dto.request.OAuth2LoginRequest;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.exception.ErrorCode;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.models.constant.OAuth2Provider;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
@@ -48,10 +51,20 @@ public class GoogleOAuth2Verifier implements OAuth2TokenVerifier {
         try {
             idToken = googleIdTokenVerifier.verify(request.token().trim());
         } catch (GeneralSecurityException | IllegalArgumentException e) {
-            log.debug("Rejected malformed or invalid Google ID token: {}", e.getMessage());
+            if (log.isDebugEnabled()) {
+                LoggingStandard.OAUTH2_TOKEN_REJECTED
+                        .apply(log.atDebug(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_PROVIDER, OAuth2Provider.GOOGLE.getValue())
+                        .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                        .log("Rejected malformed or invalid Google ID token");
+            }
             throw AppException.unauthorized("Invalid or expired Google ID token");
         } catch (IOException e) {
-            log.error("Failed to fetch Google public keys for ID token verification: {}", e.getMessage(), e);
+            LoggingStandard.OAUTH2_JWKS_ERROR
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_PROVIDER, OAuth2Provider.GOOGLE.getValue())
+                    .setCause(e)
+                    .log("Failed to fetch Google public keys for ID token verification");
             throw new AppException(ErrorCode.INTERNAL_ERROR, "Unable to verify Google ID token right now");
         }
 

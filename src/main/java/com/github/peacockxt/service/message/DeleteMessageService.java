@@ -4,6 +4,9 @@ import com.github.peacockxt.dto.event.InternalEvent;
 import com.github.peacockxt.dto.event.MessagePayload;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.infrastructure.cache.MessageRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -53,7 +56,13 @@ public class DeleteMessageService {
         message.setContent(DELETED_CONTENT);
 
         messageRepository.save(message);
-        log.debug("Message persisted to DB as deleted: messageId={}", message.getMessageId());
+        if (log.isDebugEnabled()) {
+            LoggingStandard.MESSAGE_PERSISTED
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_MESSAGE_ID, message.getMessageId())
+                    .addKeyValue(Field.LABEL_OPERATION, "delete")
+                    .log("Message tombstone persisted to database");
+        }
 
         localEventDispatcher.dispatchToRabbitMQ(internalEventBuilder(message, channelId));
 

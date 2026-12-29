@@ -2,6 +2,9 @@ package com.github.peacockxt.infrastructure.storage;
 
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.exception.AppException;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
 import io.minio.RemoveObjectArgs;
@@ -104,9 +107,20 @@ public class PublicStorageUploader {
                             .object(objectKey)
                             .build()
             );
-            log.debug("Deleted object from public bucket [{}]: {}", bucketName, objectKey);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.STORAGE_OBJECT_DELETED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_BUCKET, bucketName)
+                        .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                        .log("Deleted object from public bucket");
+            }
         } catch (Exception e) {
-            log.warn("Failed to delete object [{}] from public bucket [{}]: {}", objectKey, bucketName, e.getMessage());
+            LoggingStandard.STORAGE_OBJECT_DELETE_FAILED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, bucketName)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                    .log("Failed to delete object from public bucket");
         }
     }
 

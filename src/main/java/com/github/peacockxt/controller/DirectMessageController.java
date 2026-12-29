@@ -4,6 +4,9 @@ import com.github.peacockxt.annotation.Idempotent;
 import com.github.peacockxt.dto.request.createrequest.CreateDirectMessageRequest;
 import com.github.peacockxt.dto.request.updaterequest.UpdateDirectMessageRequest;
 import com.github.peacockxt.dto.response.DirectMessageResponse;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.directmessage.CreateDirectMessageService;
 import com.github.peacockxt.service.directmessage.DeleteDirectMessageService;
 import com.github.peacockxt.service.directmessage.ReadDirectMessageService;
@@ -35,11 +38,18 @@ public class DirectMessageController {
             @RequestParam(required = false) Long cursorId,
             @RequestHeader("X-User-Id") Long userId // User information forwarded from API Gateway
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
 
         List<DirectMessageResponse> responses = readDirectMessageService.readDirectMessage(sessionId, cursorId, userId);
 
-        log.debug("Read direct messages for session {} completed in {} ms", sessionId, (System.currentTimeMillis() - startTime));
+        if (log.isDebugEnabled()) {
+            LoggingStandard.DIRECT_MESSAGE_READ
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_SESSION_ID, sessionId)
+                    .addKeyValue(Field.LABEL_RESULT_COUNT, responses.size())
+                    .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                    .log("Read direct messages");
+        }
         return ResponseEntity.ok(responses);
     }
 

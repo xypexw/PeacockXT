@@ -3,6 +3,9 @@ package com.github.peacockxt.controller;
 import com.github.peacockxt.annotation.Idempotent;
 import com.github.peacockxt.dto.request.createrequest.CreatePrivateSessionRequest;
 import com.github.peacockxt.dto.response.PrivateSessionResponse;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.privatesession.CreatePrivateSession;
 import com.github.peacockxt.service.privatesession.ReadPrivateSession;
 import jakarta.validation.Valid;
@@ -34,9 +37,15 @@ public class PrivateSessionController {
     public ResponseEntity<List<PrivateSessionResponse>> getMyPrivateSessions(
             @RequestHeader("X-User-Id") Long userId
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         List<PrivateSessionResponse> responses = readPrivateSession.getPrivateSessionByUser(userId);
-        log.debug("Fetched user private sessions in {} ms", (System.currentTimeMillis() - startTime));
+        if (log.isDebugEnabled()) {
+            LoggingStandard.PRIVATE_SESSION_READ
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_RESULT_COUNT, responses.size())
+                    .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                    .log("Fetched user private sessions");
+        }
         return ResponseEntity.ok(responses);
     }
 
@@ -47,9 +56,15 @@ public class PrivateSessionController {
             @PathVariable Long targetUserId,
             @RequestHeader("X-User-Id") Long userId
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         PrivateSessionResponse response = readPrivateSession.getSinglePrivateSessionByUser(userId, targetUserId);
-        log.debug("Fetched single private session in {} ms", (System.currentTimeMillis() - startTime));
+        if (log.isDebugEnabled()) {
+            LoggingStandard.PRIVATE_SESSION_READ
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_PEER_USER_ID, targetUserId)
+                    .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                    .log("Fetched single private session");
+        }
         return ResponseEntity.ok(response);
     }
 
@@ -64,13 +79,16 @@ public class PrivateSessionController {
             @RequestHeader("X-User-Id") Long connectorId, // The user initiating the session
             @Valid @RequestBody CreatePrivateSessionRequest request
     ) {
-        long startTime = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
 
         // Receiver is the target user, connector is the current logged-in user
         createPrivateSession.createPrivateSession(request.targetUserId(), connectorId);
 
-        log.info("Created private session between {} and {} in {} ms",
-                connectorId, request.targetUserId(), (System.currentTimeMillis() - startTime));
+        LoggingStandard.PRIVATE_SESSION_CREATED
+                .apply(log.atInfo(), Outcome.SUCCESS)
+                .addKeyValue(Field.LABEL_PEER_USER_ID, request.targetUserId())
+                .addKeyValue(Field.EVENT_DURATION, System.nanoTime() - startNanos)
+                .log("Created private session");
 
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }

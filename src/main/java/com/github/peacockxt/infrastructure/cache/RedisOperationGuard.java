@@ -1,5 +1,8 @@
 package com.github.peacockxt.infrastructure.cache;
 
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.RedisRetryManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,8 +42,13 @@ public class RedisOperationGuard {
         if (failures >= FAILURE_THRESHOLD) {
             long until = System.currentTimeMillis() + OPEN_WINDOW_MS;
             circuitOpenUntil.set(until);
-            log.error("Redis circuit OPENED for {} ms after {} consecutive failures (last action [{}]): {}",
-                    OPEN_WINDOW_MS, failures, actionName, e.getMessage());
+            LoggingStandard.REDIS_CIRCUIT_OPENED
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_OPEN_WINDOW_MS, OPEN_WINDOW_MS)
+                    .addKeyValue(Field.LABEL_FAILURE_COUNT, failures)
+                    .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                    .setCause(e)
+                    .log("Redis circuit breaker opened");
         }
     }
 
@@ -49,7 +57,13 @@ public class RedisOperationGuard {
      */
     public <T> T safeRead(Supplier<T> action, T fallbackValue, String actionName) {
         if (isCircuitOpen()) {
-            log.debug("Redis circuit OPEN, fast-failing READ [{}]", actionName);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.REDIS_CIRCUIT_SHORT_CIRCUIT
+                        .apply(log.atDebug(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_OPERATION, "read")
+                        .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                        .log("Redis circuit open, fast-failing read");
+            }
             return fallbackValue;
         }
         try {
@@ -58,7 +72,11 @@ public class RedisOperationGuard {
             return result;
         } catch (Exception e) {
             recordFailure(actionName, e);
-            log.error("Redis READ error during [{}]: {}", actionName, e.getMessage());
+            LoggingStandard.REDIS_READ_FAILED
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                    .setCause(e)
+                    .log("Redis read failed");
             return fallbackValue;
         }
     }
@@ -69,16 +87,31 @@ public class RedisOperationGuard {
      */
     public void safeWrite(Runnable action, String actionName) {
         if (isCircuitOpen()) {
-            log.debug("Redis circuit OPEN, skipping cache WRITE [{}]", actionName);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.REDIS_CIRCUIT_SHORT_CIRCUIT
+                        .apply(log.atDebug(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_OPERATION, "write")
+                        .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                        .log("Redis circuit open, skipping cache write");
+            }
             return;
         }
         try {
             action.run();
             recordSuccess();
-            log.debug("Redis WRITE success: [{}]", actionName);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.REDIS_WRITE_SUCCEEDED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                        .log("Redis write succeeded");
+            }
         } catch (Exception e) {
             recordFailure(actionName, e);
-            log.warn("Redis WRITE error during [{}]. Skipping stale retry: {}", actionName, e.getMessage());
+            LoggingStandard.REDIS_WRITE_FAILED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                    .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                    .log("Redis write failed, skipping stale retry");
         }
     }
 
@@ -88,17 +121,30 @@ public class RedisOperationGuard {
      */
     public void safeInvalidate(Runnable action, String actionName) {
         if (isCircuitOpen()) {
-            log.warn("Redis circuit OPEN during invalidation [{}]. Delegating to Retry Manager.", actionName);
+            LoggingStandard.REDIS_INVALIDATE_FAILED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                    .addKeyValue(Field.LABEL_REASON, "circuit_open")
+                    .log("Redis circuit open during invalidation, delegating to retry manager");
             redisRetryManager.execute(action);
             return;
         }
         try {
             action.run();
             recordSuccess();
-            log.debug("Redis INVALIDATE success: [{}]", actionName);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.REDIS_INVALIDATE_SUCCEEDED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                        .log("Redis invalidation succeeded");
+            }
         } catch (Exception e) {
             recordFailure(actionName, e);
-            log.warn("Redis INVALIDATE error during [{}]. Delegating to Retry Manager: {}", actionName, e.getMessage());
+            LoggingStandard.REDIS_INVALIDATE_FAILED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_REDIS_ACTION, actionName)
+                    .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                    .log("Redis invalidation failed, delegating to retry manager");
             redisRetryManager.execute(action);
         }
     }

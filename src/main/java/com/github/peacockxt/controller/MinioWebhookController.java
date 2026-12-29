@@ -1,6 +1,9 @@
 package com.github.peacockxt.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.storage.MinioWebhookService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,7 +36,11 @@ public class MinioWebhookController {
             @RequestBody JsonNode payload
     ) {
         if (!isAuthorizedWebhook(authorizationHeader)) {
-            log.warn("Rejected unauthorized MinIO webhook request");
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.UNAUTHORIZED.value())
+                    .addKeyValue(Field.LABEL_REASON, "invalid_bearer_secret")
+                    .log("Rejected unauthorized MinIO webhook request");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Unauthorized");
         }
         minioWebhookService.processEventPayload(payload);

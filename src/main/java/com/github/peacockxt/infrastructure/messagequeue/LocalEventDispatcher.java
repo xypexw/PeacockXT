@@ -2,6 +2,9 @@ package com.github.peacockxt.infrastructure.messagequeue;
 
 import com.github.peacockxt.configuration.RabbitMQDirectConfig;
 import com.github.peacockxt.dto.event.InternalEvent;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -30,8 +33,13 @@ public class LocalEventDispatcher {
     }
 
     private void sendToRabbit(InternalEvent<?> event) {
-        log.info("Captured internal event [{}], publishing to RabbitMQ with routingKey: {}",
-                event.getEventType(), event.getDestination());
+        if (log.isDebugEnabled()) {
+            LoggingStandard.MQ_EVENT_PUBLISHED
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_EVENT_TYPE, event.getEventType())
+                    .addKeyValue(Field.LABEL_ROUTING_KEY, event.getDestination())
+                    .log("Published internal event to RabbitMQ");
+        }
         rabbitTemplate.convertAndSend(
                 RabbitMQDirectConfig.DIRECT_EXCHANGE_NAME,
                 event.getDestination(),

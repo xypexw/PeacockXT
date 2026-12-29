@@ -1,5 +1,8 @@
 package com.github.peacockxt.infrastructure.messagequeue;
 
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.AmqpAdmin;
@@ -27,11 +30,22 @@ public class DynamicBindingInstaller {
             if (currentCount == null || currentCount == 0) {
                 Binding dynamicBinding = createBinding(key);
                 amqpAdmin.declareBinding(dynamicBinding);
-                log.info("Bound nodeQueue [{}] to routingKey: {} (count: 1)", nodeQueue.getName(), key);
+                LoggingStandard.MQ_BINDING_ADDED
+                        .apply(log.atInfo(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_ROUTING_KEY, key)
+                        .addKeyValue(Field.LABEL_SUBSCRIBER_COUNT, 1)
+                        .log("Bound node queue to routing key");
                 return 1;
             }
             int nextCount = currentCount + 1;
-            log.debug("Incremented count for routingKey [{}]: {}", key, nextCount);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.MQ_BINDING_COUNT_UPDATED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_ROUTING_KEY, key)
+                        .addKeyValue(Field.LABEL_SUBSCRIBER_COUNT, nextCount)
+                        .addKeyValue(Field.LABEL_OPERATION, "increment")
+                        .log("Incremented routing key subscriber count");
+            }
             return nextCount;
         });
     }
@@ -43,13 +57,28 @@ public class DynamicBindingInstaller {
                 try {
                     Binding dynamicBinding = createBinding(key);
                     amqpAdmin.removeBinding(dynamicBinding);
-                    log.info("Unbound nodeQueue [{}] from routingKey: {} (count: 0)", nodeQueue.getName(), key);
+                    LoggingStandard.MQ_BINDING_REMOVED
+                            .apply(log.atInfo(), Outcome.SUCCESS)
+                            .addKeyValue(Field.LABEL_ROUTING_KEY, key)
+                            .addKeyValue(Field.LABEL_SUBSCRIBER_COUNT, 0)
+                            .log("Unbound node queue from routing key");
                 } catch (Exception e) {
-                    log.error("Failed to remove binding for routingKey [{}]", key, e);
+                    LoggingStandard.MQ_BINDING_REMOVE_FAILED
+                            .apply(log.atError(), Outcome.FAILURE)
+                            .addKeyValue(Field.LABEL_ROUTING_KEY, key)
+                            .setCause(e)
+                            .log("Failed to remove routing key binding");
                 }
                 return null;
             }
-            log.debug("Decremented count for routingKey [{}]: {}", key, nextCount);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.MQ_BINDING_COUNT_UPDATED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_ROUTING_KEY, key)
+                        .addKeyValue(Field.LABEL_SUBSCRIBER_COUNT, nextCount)
+                        .addKeyValue(Field.LABEL_OPERATION, "decrement")
+                        .log("Decremented routing key subscriber count");
+            }
             return nextCount;
         });
     }

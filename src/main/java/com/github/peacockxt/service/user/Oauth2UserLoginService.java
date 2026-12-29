@@ -3,6 +3,9 @@ package com.github.peacockxt.service.user;
 import com.github.peacockxt.dto.request.OAuth2LoginRequest;
 import com.github.peacockxt.dto.response.TokenResponse;
 import com.github.peacockxt.exception.AppException;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.models.UserOAuthIdentity;
 import com.github.peacockxt.models.constant.UserStatus;
@@ -68,8 +71,11 @@ public class Oauth2UserLoginService {
             return resolved;
         } catch (DataIntegrityViolationException raceEx) {
             // Concurrent first-time login double-click: retry clean lookup on the winning row
-            log.info("Concurrent OAuth2 provisioning detected for provider={} sub={}, re-fetching",
-                    userInfo.provider().getValue(), userInfo.providerUserId());
+            LoggingStandard.OAUTH2_PROVISION_RACE
+                    .apply(log.atInfo(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_PROVIDER, userInfo.provider().getValue())
+                    .addKeyValue(Field.LABEL_PROVIDER_USER_ID, userInfo.providerUserId())
+                    .log("Concurrent OAuth2 provisioning detected, re-fetching existing user");
             User existing = transactionTemplate.execute(status -> lookupExistingUser(userInfo));
             if (existing != null) {
                 return existing;

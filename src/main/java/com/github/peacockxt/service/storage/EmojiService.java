@@ -6,6 +6,9 @@ import com.github.peacockxt.dto.response.EmojiResponse;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.infrastructure.cache.EmojiRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheCustomEmoji;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.RealtimeEvent;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import com.github.peacockxt.infrastructure.messagequeue.LocalEventDispatcher;
@@ -134,7 +137,11 @@ public class EmojiService {
                     try {
                         task.run();
                     } catch (Exception e) {
-                        log.error("Failed to execute task after transaction commit: {}", e.getMessage(), e);
+                        LoggingStandard.STORAGE_POST_COMMIT_FAILED
+                                .apply(log.atError(), Outcome.FAILURE)
+                                .addKeyValue(Field.LABEL_UPLOAD_TYPE, "SERVER_EMOJI")
+                                .setCause(e)
+                                .log("Failed to execute emoji task after transaction commit");
                         redisRetryManager.execute(task);
                     }
                 }

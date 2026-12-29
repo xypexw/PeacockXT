@@ -1,5 +1,8 @@
 package com.github.peacockxt.service;
 
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -26,7 +29,10 @@ public class RedisRetryManager {
             try {
                 command.run();
             } catch (Exception e) {
-                log.warn("Async Redis task failed, enqueuing for retry: {}", e.getMessage());
+                LoggingStandard.REDIS_RETRY_ENQUEUED
+                        .apply(log.atWarn(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                        .log("Async Redis task failed, enqueuing for retry");
                 enqueue(new RetryTask(command));
             }
         });
@@ -51,20 +57,32 @@ public class RedisRetryManager {
     private void runWithRetry(RetryTask task) {
         try {
             task.command.run();
-            log.debug("Redis retry succeeded!");
+            if (log.isDebugEnabled()) {
+                LoggingStandard.REDIS_RETRY_SUCCEEDED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_RETRY_COUNT, task.retryCount)
+                        .log("Redis retry task succeeded");
+            }
         } catch (Exception e) {
             task.retryCount++;
             if (task.retryCount < MAX_RETRIES) {
                 enqueue(task);
             } else {
-                log.error("Redis retry failed after {} attempts. Dropping.", MAX_RETRIES, e);
+                LoggingStandard.REDIS_RETRY_EXHAUSTED
+                        .apply(log.atError(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_RETRY_COUNT, MAX_RETRIES)
+                        .setCause(e)
+                        .log("Redis retry exhausted max attempts, dropping task");
             }
         }
     }
 
     private void enqueue(RetryTask task) {
         if (!retryQueue.offer(task)) {
-            log.error("Redis retry queue full ({}). Dropping task to protect heap.", MAX_QUEUE_SIZE);
+            LoggingStandard.REDIS_RETRY_QUEUE_FULL
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_QUEUE_CAPACITY, MAX_QUEUE_SIZE)
+                    .log("Redis retry queue full, dropping task to protect heap");
         }
     }
 

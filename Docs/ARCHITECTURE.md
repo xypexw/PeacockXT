@@ -16,7 +16,7 @@
 | **Auth & Crypto** | JJWT `0.11.5` (HS256), Argon2id (`bcprov-jdk18on:1.81`), Google API Client `2.9.3` | Local Argon2id password auth (`PasswordConfig`), Google OIDC ID token verification (`GoogleOAuth2Verifier`), short-lived access + 7-day refresh JWTs |
 | **Object Storage** | MinIO Java SDK `8.6.0` (region pinned `us-east-1`) | Offline S3 `PostPolicy` signing (`UploadPolicyResponse`), presigned GET downloads, authenticated `s3:ObjectCreated:*` webhook commit |
 | **Realtime Backplane** | RabbitMQ (Spring AMQP) + Spring WebSocket STOMP | Direct Exchange `the.direct.exchange`, ephemeral per-node `AnonymousQueue`, dynamic ref-counted bindings (`DynamicBindingInstaller`), read-only STOMP with GCRA rate limiting |
-| **Observability & Docs** | Spring Actuator, Micrometer Prometheus, SLF4J MDC, Springdoc OpenAPI `2.8.16` | `MDCLogFilter` (`@Order(1)`) propagates `X-Trace-Id` & `userId` into logs and JSON `ErrorResponse` payloads |
+| **Observability & Docs** | Spring Actuator, Micrometer Prometheus, Logback ECS `8.11` (`StructuredLogEncoder`), Springdoc OpenAPI `2.8.16` | `LoggingStandard` centralizes canonical ECS `event.action`/`category`/`outcome`/`labels.*`; `MDCLogFilter` (`@Order(1)`) populates `trace.id`, `user.id`, `http.request.method`, `url.path` (API JSON `ErrorResponse` retains `"traceId"`) |
 | **Testing** | JUnit 5, Spring Boot Test, Testcontainers (`mysql`, `rabbitmq`, Redis container) | End-to-end integration test suite verifying real MySQL, Redis Lua scripts, and RabbitMQ backplane |
 
 ---

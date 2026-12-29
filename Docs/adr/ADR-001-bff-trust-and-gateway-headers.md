@@ -17,7 +17,7 @@ flowchart LR
     CLIENT["Client (Browser / Mobile)"] -->|"Bearer JWT or Login/OAuth2"| EDGE["APISIX Gateway & BFF"]
     EDGE -->|"Strip client X-User-Id / X-User-Role"| EDGE
     EDGE -->|"Inject verified X-User-Id & X-Trace-Id"| MDC["MDCLogFilter (@Order 1)"]
-    MDC -->|"Bind traceId + userId to SLF4J MDC"| SEC["SecurityConfig (CSRF disabled, permitAll inside private net)"]
+    MDC -->|"Bind trace.id, user.id, http.request.method, url.path"| SEC["SecurityConfig (CSRF disabled, permitAll inside private net)"]
 
     SEC -->|"/api/auth/register, /login, /oauth2/login, /refresh"| AUTH["AuthController (Argon2id / Google OIDC / JJWT HS256)"]
     SEC -->|"/api/minio/webhook (APISIX blocked externally)"| MINIO_WH["MinioWebhookController (Constant-Time Bearer Secret)"]
@@ -35,7 +35,7 @@ flowchart LR
 3. **Header Trust Classification:**
    - `X-User-Id` (**Authoritative Identity**): Authenticated caller's 64-bit Snowflake `userId`. Required on all protected REST endpoints and validated by `AccessGuard.requireAuthenticatedUserId` / `requireActiveCaller`.
    - `X-Idempotency-Key` (**Required on `@Idempotent` writes**): Scoped per `(userId, HTTP method, URI, key)` by `IdempotencyInterceptor` (`RedisKey.IK_LOG`).
-   - `X-Trace-Id` (**Observability Correlation**): `MDCLogFilter` (`@Order(1)`) reads `X-Trace-Id` (or generates a UUID v4 if missing/blank), stores `traceId` and `userId` in SLF4J MDC, echoes `X-Trace-Id` in the HTTP response header, and executes `MDC.clear()` in `finally`. `GlobalExceptionHandler` attaches `traceId` to every JSON `ErrorResponse`.
+   - `X-Trace-Id` (**Observability Correlation**): `MDCLogFilter` (`@Order(1)`) reads `X-Trace-Id` (or generates a UUID v4 if missing/blank), stores ECS keys `trace.id`, `user.id`, `http.request.method`, and `url.path` in SLF4J MDC (defined in `LoggingStandard.MdcKey`), echoes `X-Trace-Id` in the HTTP response header, logs a lean completion event (skipping `/actuator/`, `/swagger-ui`, `/v3/api-docs`), and executes `MDC.clear()` in `finally`. `GlobalExceptionHandler` attaches `trace.id` under the HTTP JSON `"traceId"` field of `ErrorResponse`.
    - `X-Team-Id` (**Optional Cross-Check Hint**): When supplied on endpoints without `{teamId}` in the path (e.g., comments), `AccessGuard` cross-checks that the target resource actually belongs to `X-Team-Id` (returning `404` on mismatch to prevent cross-team IDOR).
    - `X-Membership-Id` & `X-User-Role` (**Legacy Compatibility Only — NEVER TRUSTED**): Retained as `required = false` on legacy endpoints solely to avoid breaking older callers. Authorization **always** queries server-authoritative membership state via `(X-User-Id, teamId)` in `AccessGuard`.
 4. **Credential & OAuth2 Security:**
@@ -46,7 +46,7 @@ flowchart LR
 
 - **MUST NOT** expose PeacockXTR directly to the public internet without APISIX/BFF stripping external `X-User-Id`, `X-User-Role`, and blocking `/api/minio/*`, `/actuator/*`, `/swagger-ui/*`, `/v3/api-docs/*`.
 - **MUST NOT** base any RBAC or ownership decision on `X-Membership-Id` or `X-User-Role`.
-- **MUST** clear SLF4J `MDC` inside `MDCLogFilter`'s `finally` block so pooled servlet threads never leak `traceId` or `userId` across requests.
+- **MUST** clear SLF4J `MDC` inside `MDCLogFilter`'s `finally` block so pooled servlet threads never leak `trace.id` or `user.id` across requests.
 
 ## Consequences
 

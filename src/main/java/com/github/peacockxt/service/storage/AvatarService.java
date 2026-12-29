@@ -1,6 +1,9 @@
 package com.github.peacockxt.service.storage;
 
 import com.github.peacockxt.infrastructure.cache.UserSessionRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.storage.PublicStorageUploader;
 import com.github.peacockxt.models.User;
 import com.github.peacockxt.exception.AppException;
@@ -70,7 +73,11 @@ public class AvatarService {
                     try {
                         task.run();
                     } catch (Exception e) {
-                        log.error("Failed to execute task after transaction commit: {}", e.getMessage(), e);
+                        LoggingStandard.STORAGE_POST_COMMIT_FAILED
+                                .apply(log.atError(), Outcome.FAILURE)
+                                .addKeyValue(Field.LABEL_UPLOAD_TYPE, "USER_AVATAR")
+                                .setCause(e)
+                                .log("Failed to execute avatar task after transaction commit");
                         redisRetryManager.execute(task);
                     }
                 }

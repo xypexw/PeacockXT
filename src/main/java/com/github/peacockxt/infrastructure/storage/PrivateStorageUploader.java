@@ -2,6 +2,9 @@ package com.github.peacockxt.infrastructure.storage;
 
 import com.github.peacockxt.dto.response.UploadPolicyResponse;
 import com.github.peacockxt.exception.AppException;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
@@ -85,7 +88,12 @@ public class PrivateStorageUploader {
             try {
                 resultMap.put(objectName, getDownloadUrl(objectName));
             } catch (Exception e) {
-                log.warn("Failed to generate download URL for [{}]: {}", objectName, e.getMessage());
+                LoggingStandard.STORAGE_DOWNLOAD_URL_FAILED
+                        .apply(log.atWarn(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_BUCKET, bucketName)
+                        .addKeyValue(Field.LABEL_OBJECT_KEY, objectName)
+                        .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                        .log("Failed to generate private download URL");
                 resultMap.put(objectName, "");
             }
         }
@@ -176,9 +184,20 @@ public class PrivateStorageUploader {
                             .object(objectKey)
                             .build()
             );
-            log.debug("Deleted object from private bucket [{}]: {}", bucketName, objectKey);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.STORAGE_OBJECT_DELETED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_BUCKET, bucketName)
+                        .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                        .log("Deleted object from private bucket");
+            }
         } catch (Exception e) {
-            log.warn("Failed to delete object [{}] from private bucket [{}]: {}", objectKey, bucketName, e.getMessage());
+            LoggingStandard.STORAGE_OBJECT_DELETE_FAILED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, bucketName)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .addKeyValue(Field.LABEL_REASON, e.getMessage())
+                    .log("Failed to delete object from private bucket");
         }
     }
 

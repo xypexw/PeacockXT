@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
 import com.github.peacockxt.infrastructure.cache.models.CacheUploadTicket;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.service.comment.CreateCommentService;
 import com.github.peacockxt.service.directmessage.CreateDirectMessageService;
 import com.github.peacockxt.service.message.CreateMessageService;
@@ -63,7 +66,13 @@ public class MinioWebhookService {
     private void processRecord(JsonNode record) {
         String eventName = record.path("eventName").asText("");
         if (!eventName.startsWith("s3:ObjectCreated:")) {
-            log.debug("Ignoring non-creation MinIO event: {}", eventName);
+            if (log.isDebugEnabled()) {
+                LoggingStandard.STORAGE_WEBHOOK_SKIPPED
+                        .apply(log.atDebug(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_MINIO_EVENT_NAME, eventName)
+                        .addKeyValue(Field.LABEL_REASON, "non_creation_event")
+                        .log("Ignoring non-creation MinIO event");
+            }
             return;
         }
 
@@ -73,7 +82,11 @@ public class MinioWebhookService {
             return;
         }
         if (!actualBucket.equals(publicBucket) && !actualBucket.equals(privateBucket)) {
-            log.warn("Ignoring event from unmanaged bucket [{}]", actualBucket);
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_REASON, "unmanaged_bucket")
+                    .log("Ignoring MinIO event from unmanaged bucket");
             return;
         }
 
@@ -82,7 +95,12 @@ public class MinioWebhookService {
         try {
             objectKey = URLDecoder.decode(rawKey, StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
-            log.warn("Malformed percent-encoding in MinIO object key [{}], skipping record: {}", rawKey, e.getMessage());
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, rawKey)
+                    .addKeyValue(Field.LABEL_REASON, "malformed_object_key")
+                    .log("Skipped MinIO event with malformed percent-encoding");
             return;
         }
         long fileSize = record.path("s3").path("object").path("size").asLong(0L);
@@ -93,10 +111,20 @@ public class MinioWebhookService {
 
         if (ticketId.isBlank()) {
             if (actualBucket.equals(publicBucket) && !objectKey.contains("/")) {
-                log.info("Skipping root seeded public asset without ticket: {}", objectKey);
+                LoggingStandard.STORAGE_WEBHOOK_SKIPPED
+                        .apply(log.atInfo(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                        .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                        .addKeyValue(Field.LABEL_REASON, "seeded_public_asset")
+                        .log("Skipping root seeded public asset without ticket");
                 return;
             }
-            log.warn("Missing upload ticket metadata on uploaded object [{}/{}]. Removing junk object.", actualBucket, objectKey);
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .addKeyValue(Field.LABEL_REASON, "missing_ticket_metadata")
+                    .log("Missing upload ticket metadata, removing junk object");
             deleteObject(actualBucket, objectKey);
             return;
         }
@@ -108,12 +136,22 @@ public class MinioWebhookService {
             // object was committed, ignore the duplicate webhook and never delete the valid MinIO object.
             String committedObjectRef = ticketRedisStore.findCommittedUploadObject(ticketId);
             if (actualObjectRef.equals(committedObjectRef)) {
-                log.info("Ignoring duplicate MinIO webhook delivery for already-committed object [{}], ticketId=[{}]",
-                        actualObjectRef, ticketId);
+                LoggingStandard.STORAGE_WEBHOOK_DUPLICATE
+                        .apply(log.atInfo(), Outcome.SUCCESS)
+                        .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                        .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                        .addKeyValue(Field.LABEL_TICKET_ID, ticketId)
+                        .log("Ignoring duplicate MinIO webhook delivery for committed object");
                 return;
             }
 
-            log.warn("Invalid, expired, or replayed upload ticket [{}] for [{}/{}]. Removing object.", ticketId, actualBucket, objectKey);
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .addKeyValue(Field.LABEL_TICKET_ID, ticketId)
+                    .addKeyValue(Field.LABEL_REASON, "invalid_or_expired_ticket")
+                    .log("Invalid, expired, or replayed upload ticket, removing object");
             deleteObject(actualBucket, objectKey);
             return;
         }
@@ -125,8 +163,17 @@ public class MinioWebhookService {
         if (!actualBucket.equals(expectedBucket)
                 || !objectKey.equals(expectedKey)
                 || !expectedType.equalsIgnoreCase(metaType)) {
-            log.warn("Ticket mismatch for ticketId=[{}]: actual=({}/{}, {}), expected=({}/{}, {}). Removing object.",
-                    ticketId, actualBucket, objectKey, metaType, expectedBucket, expectedKey, expectedType);
+            LoggingStandard.STORAGE_WEBHOOK_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_TICKET_ID, ticketId)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .addKeyValue(Field.LABEL_UPLOAD_TYPE, metaType)
+                    .addKeyValue(Field.LABEL_EXPECTED_BUCKET, expectedBucket)
+                    .addKeyValue(Field.LABEL_EXPECTED_KEY, expectedKey)
+                    .addKeyValue(Field.LABEL_EXPECTED_TYPE, expectedType)
+                    .addKeyValue(Field.LABEL_REASON, "ticket_mismatch")
+                    .log("Upload ticket metadata mismatch, removing object");
             deleteObject(actualBucket, objectKey);
             return;
         }
@@ -139,8 +186,14 @@ public class MinioWebhookService {
         } catch (Exception e) {
             // Roll back committed marker on persistence failure before compensating object deletion
             ticketRedisStore.unmarkUploadCommitted(ticketId);
-            log.error("Domain persistence failed after MinIO upload [type={}, bucket={}, key={}]. Compensating by removing object.",
-                    expectedType, actualBucket, objectKey, e);
+            LoggingStandard.STORAGE_WEBHOOK_COMPENSATED
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_TICKET_ID, ticketId)
+                    .addKeyValue(Field.LABEL_UPLOAD_TYPE, expectedType)
+                    .addKeyValue(Field.LABEL_BUCKET, actualBucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, objectKey)
+                    .setCause(e)
+                    .log("Domain persistence failed after MinIO upload, compensating by removing object");
             deleteObject(actualBucket, objectKey);
         }
     }
@@ -235,9 +288,19 @@ public class MinioWebhookService {
                             .object(key)
                             .build()
             );
-            log.info("Removed unauthorized/uncommitted object [{}/{}]", bucket, key);
+            LoggingStandard.STORAGE_OBJECT_DELETED
+                    .apply(log.atInfo(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_BUCKET, bucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, key)
+                    .addKeyValue(Field.LABEL_REASON, "unauthorized_or_uncommitted")
+                    .log("Removed unauthorized or uncommitted object from MinIO");
         } catch (Exception e) {
-            log.error("Failed to remove object [{}/{}]: {}", bucket, key, e.getMessage());
+            LoggingStandard.STORAGE_OBJECT_DELETE_FAILED
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_BUCKET, bucket)
+                    .addKeyValue(Field.LABEL_OBJECT_KEY, key)
+                    .setCause(e)
+                    .log("Failed to remove object from MinIO");
         }
     }
 }

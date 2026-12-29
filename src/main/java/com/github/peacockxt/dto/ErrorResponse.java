@@ -1,6 +1,7 @@
 package com.github.peacockxt.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import org.slf4j.MDC;
@@ -14,10 +15,10 @@ public class ErrorResponse {
     private String traceId;
 
     public ErrorResponse(String error, String message) {
-        this(error, message, MDC.get("traceId"));
+        this(error, message, MDC.get(LoggingStandard.MdcKey.TRACE_ID));
     }
 
     public static ErrorResponse of(String error, String message) {
-        return new ErrorResponse(error, message, MDC.get("traceId"));
+        return new ErrorResponse(error, message, MDC.get(LoggingStandard.MdcKey.TRACE_ID));
     }
 }

@@ -3,6 +3,9 @@ package com.github.peacockxt.controller;
 import com.github.peacockxt.dto.ErrorResponse;
 import com.github.peacockxt.exception.AppException;
 import com.github.peacockxt.exception.ErrorCode;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -30,9 +33,18 @@ public class GlobalExceptionHandler {
         ErrorCode code = e.getErrorCode();
         HttpStatus status = code.getStatus();
         if (status.is5xxServerError()) {
-            log.error("Application server error [{}]: {}", code.name(), e.getMessage(), e);
+            LoggingStandard.API_ERROR_APP
+                    .apply(log.atError(), Outcome.FAILURE)
+                    .addKeyValue(Field.HTTP_STATUS_CODE, status.value())
+                    .addKeyValue(Field.LABEL_ERROR_CODE, code.name())
+                    .setCause(e)
+                    .log("Application server error: {}", e.getMessage());
         } else {
-            log.warn("Application error [{} {}]: {}", status.value(), code.name(), e.getMessage());
+            LoggingStandard.API_ERROR_APP
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.HTTP_STATUS_CODE, status.value())
+                    .addKeyValue(Field.LABEL_ERROR_CODE, code.name())
+                    .log("Application error: {}", e.getMessage());
         }
         return ResponseEntity
                 .status(status)
@@ -50,7 +62,11 @@ public class GlobalExceptionHandler {
                         .filter(msg -> msg != null && !msg.isBlank())
                         .findFirst()
                         .orElse("Invalid request parameters"));
-        log.warn("Request validation failed: {}", message);
+        LoggingStandard.API_ERROR_VALIDATION
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.BAD_REQUEST.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.VALIDATION_ERROR.name())
+                .log("Request validation failed: {}", message);
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_ERROR.name(), message));
@@ -63,7 +79,11 @@ public class GlobalExceptionHandler {
                 .filter(msg -> msg != null && !msg.isBlank())
                 .findFirst()
                 .orElse("Invalid request parameters");
-        log.warn("Constraint violation: {}", message);
+        LoggingStandard.API_ERROR_VALIDATION
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.BAD_REQUEST.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.VALIDATION_ERROR.name())
+                .log("Constraint violation: {}", message);
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_ERROR.name(), message));
@@ -76,7 +96,11 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException.class
     })
     public ResponseEntity<ErrorResponse> handleBadRequestBinding(Exception e) {
-        log.warn("Malformed request input: {}", e.getMessage());
+        LoggingStandard.API_ERROR_VALIDATION
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.BAD_REQUEST.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.VALIDATION_ERROR.name())
+                .log("Malformed request input: {}", e.getMessage());
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_ERROR.name(), e.getMessage()));
@@ -87,7 +111,11 @@ public class GlobalExceptionHandler {
         HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
         String code = (status != null) ? status.name() : "HTTP_ERROR";
         String message = (e.getReason() != null && !e.getReason().isBlank()) ? e.getReason() : code;
-        log.warn("ResponseStatusException [{}]: {}", e.getStatusCode().value(), message);
+        LoggingStandard.API_ERROR_APP
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, e.getStatusCode().value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, code)
+                .log("Response status error: {}", message);
         return ResponseEntity
                 .status(e.getStatusCode())
                 .body(ErrorResponse.of(code, message));
@@ -95,7 +123,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException e) {
-        log.warn("Data integrity violation: {}", e.getMostSpecificCause().getMessage());
+        LoggingStandard.API_ERROR_CONFLICT
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.CONFLICT.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.CONFLICT.name())
+                .log("Data integrity violation: {}", e.getMostSpecificCause().getMessage());
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
                 .body(ErrorResponse.of(ErrorCode.CONFLICT.name(), "Resource conflict or constraint violation"));
@@ -103,7 +135,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ErrorResponse> handleDatabaseException(DataAccessException e) {
-        log.error("Database error occurred: {}", e.getMessage(), e);
+        LoggingStandard.API_ERROR_DATABASE
+                .apply(log.atError(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.INTERNAL_SERVER_ERROR.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.INTERNAL_ERROR.name())
+                .setCause(e)
+                .log("Database error occurred: {}", e.getMessage());
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(
@@ -114,7 +151,12 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpectedException(Exception e) {
-        log.error("Unexpected internal error occurred: {}", e.getMessage(), e);
+        LoggingStandard.API_ERROR_UNEXPECTED
+                .apply(log.atError(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, HttpStatus.INTERNAL_SERVER_ERROR.value())
+                .addKeyValue(Field.LABEL_ERROR_CODE, ErrorCode.INTERNAL_ERROR.name())
+                .setCause(e)
+                .log("Unexpected internal error occurred: {}", e.getMessage());
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(

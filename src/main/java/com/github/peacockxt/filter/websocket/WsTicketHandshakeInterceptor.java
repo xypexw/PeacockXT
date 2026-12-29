@@ -1,6 +1,9 @@
 package com.github.peacockxt.filter.websocket;
 
 import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.WebsocketDestination;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -109,7 +112,13 @@ public class WsTicketHandshakeInterceptor implements HandshakeInterceptor {
         attributes.put(ATTR_DESTINATION, allowedDestination);
         attributes.put(ATTR_RATE_LIMIT, new AtomicLong(0));
 
-        log.debug("WS handshake accepted [userId={}, destination={}]", userId, allowedDestination);
+        if (log.isDebugEnabled()) {
+            LoggingStandard.WS_HANDSHAKE_ACCEPTED
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_TARGET_USER_ID, userId)
+                    .addKeyValue(Field.LABEL_DESTINATION, allowedDestination)
+                    .log("WebSocket handshake accepted");
+        }
         return true;
     }
 
@@ -143,7 +152,11 @@ public class WsTicketHandshakeInterceptor implements HandshakeInterceptor {
      * Logs the rejection reason, sets the HTTP error status code, and returns {@code false} to abort the upgrade.
      */
     private boolean reject(ServerHttpResponse response, HttpStatus status, String reason) {
-        log.warn("WS handshake rejected ({}): {}", status.value(), reason);
+        LoggingStandard.WS_HANDSHAKE_REJECTED
+                .apply(log.atWarn(), Outcome.FAILURE)
+                .addKeyValue(Field.HTTP_STATUS_CODE, status.value())
+                .addKeyValue(Field.LABEL_REASON, reason)
+                .log("WebSocket handshake rejected");
         response.setStatusCode(status);
         return false;
     }

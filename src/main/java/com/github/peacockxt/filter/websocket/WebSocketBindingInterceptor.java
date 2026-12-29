@@ -1,5 +1,8 @@
 package com.github.peacockxt.filter.websocket;
 
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.messagequeue.DynamicBindingInstaller;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -96,7 +99,11 @@ public class WebSocketBindingInterceptor implements ChannelInterceptor {
 
         // 2. Reject disallowed STOMP commands and rate-limit control frames
         if (!ALLOWED_COMMANDS.contains(command)) {
-            log.warn("Disallowed STOMP command {} [session={}]", command, accessor.getSessionId());
+            LoggingStandard.WS_COMMAND_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_WS_SESSION_ID, accessor.getSessionId())
+                    .addKeyValue(Field.LABEL_STOMP_COMMAND, command.name())
+                    .log("Disallowed STOMP command rejected");
             throw new MessageDeliveryException("Read-only WebSocket: command not allowed");
         }
         enforceRateLimit(accessor);
@@ -128,7 +135,11 @@ public class WebSocketBindingInterceptor implements ChannelInterceptor {
             long current = nextAllowed.get();
             long updated = Math.max(now, current) + FRAME_INTERVAL_MS;
             if (updated - now > MAX_BURST_MS) {
-                log.warn("Inbound frame/heartbeat flood detected [session={}]", accessor.getSessionId());
+                LoggingStandard.WS_RATE_LIMITED
+                        .apply(log.atWarn(), Outcome.FAILURE)
+                        .addKeyValue(Field.LABEL_WS_SESSION_ID, accessor.getSessionId())
+                        .addKeyValue(Field.LABEL_REASON, "gcra_burst_exceeded")
+                        .log("Inbound WebSocket frame rate limit exceeded");
                 throw new MessageDeliveryException("Too many frames");
             }
             if (nextAllowed.compareAndSet(current, updated)) {
@@ -154,8 +165,12 @@ public class WebSocketBindingInterceptor implements ChannelInterceptor {
                 : null;
 
         if (sessionId == null || allowedDestination == null || !allowedDestination.equals(destination)) {
-            log.warn("Unauthorized SUBSCRIBE [session={}, expected={}, actual={}]",
-                    sessionId, allowedDestination, destination);
+            LoggingStandard.WS_SUBSCRIBE_REJECTED
+                    .apply(log.atWarn(), Outcome.FAILURE)
+                    .addKeyValue(Field.LABEL_WS_SESSION_ID, sessionId)
+                    .addKeyValue(Field.LABEL_EXPECTED_DESTINATION, allowedDestination)
+                    .addKeyValue(Field.LABEL_DESTINATION, destination)
+                    .log("Unauthorized WebSocket SUBSCRIBE rejected");
             throw new MessageDeliveryException("Unauthorized destination");
         }
 

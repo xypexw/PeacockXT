@@ -2,6 +2,9 @@ package com.github.peacockxt.filter.rest;
 
 import com.github.peacockxt.annotation.Idempotent;
 import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -75,11 +78,23 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
         if (ikKey != null) {
             if (ex != null || response.getStatus() >= 400) {
                 ticketRedisStore.deleteIdempotencyLog(ikKey);
-                log.debug("Deleted Idempotency Key [{}] due to request failure", ikKey);
+                if (log.isDebugEnabled()) {
+                    LoggingStandard.IDEMPOTENCY_DELETED
+                            .apply(log.atDebug(), Outcome.SUCCESS)
+                            .addKeyValue(Field.LABEL_IK_KEY, ikKey)
+                            .addKeyValue(Field.LABEL_REASON, ex != null ? "exception" : "http_error")
+                            .log("Deleted idempotency key after request failure");
+                }
             } else {
                 String finalStatus = String.valueOf(response.getStatus());
                 ticketRedisStore.saveIdempotencyStatus(ikKey, finalStatus);
-                log.debug("Persisted Idempotency Key [{}] with status [{}]", ikKey, finalStatus);
+                if (log.isDebugEnabled()) {
+                    LoggingStandard.IDEMPOTENCY_PERSISTED
+                            .apply(log.atDebug(), Outcome.SUCCESS)
+                            .addKeyValue(Field.LABEL_IK_KEY, ikKey)
+                            .addKeyValue(Field.HTTP_STATUS_CODE, response.getStatus())
+                            .log("Persisted idempotency key status");
+                }
             }
         }
     }

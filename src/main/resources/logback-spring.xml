@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration scan="false">
 
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
     <!-- ================================================== -->
     <!-- 1. APPLICATION PROPERTIES                          -->
     <!-- ================================================== -->
@@ -11,24 +13,29 @@
             source="spring.application.name"
             defaultValue="PeacockXT"/>
 
-    <property name="LOG_PATH" value="/var/log/peacock"/>
+    <springProperty
+            scope="context"
+            name="LOG_PATH"
+            source="logging.file.path"
+            defaultValue="/var/log/peacock"/>
+
     <property name="LOG_FILE_NAME" value="application"/>
 
-    <!-- One shared pattern for Console and File -->
-    <property name="LOG_PATTERN"
-              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{traceId:-},%X{userId:-}] [%t] %-40.40logger{39} : %m%n"/>
+    <!-- Human-readable console pattern aligned with ECS MDC keys (trace.id, user.id) -->
+    <property name="DEV_CONSOLE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{trace.id:-},%X{user.id:-}] [%t] %-40.40logger{39} : %m%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}"/>
 
     <!-- ================================================== -->
-    <!-- 2. SYNCHRONOUS FILE APPENDER                       -->
+    <!-- 2. ECS 8.11 NDJSON ROLLING FILE APPENDER           -->
     <!-- ================================================== -->
 
-    <appender name="FILE_SYNC"
+    <appender name="FILE_ECS"
               class="ch.qos.logback.core.rolling.RollingFileAppender">
 
         <file>${LOG_PATH}/${LOG_FILE_NAME}.log</file>
 
-        <encoder>
-            <pattern>${LOG_PATTERN}</pattern>
+        <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+            <format>${FILE_LOG_STRUCTURED_FORMAT:-ecs}</format>
             <charset>UTF-8</charset>
         </encoder>
 
@@ -48,13 +55,13 @@
     </appender>
 
     <!-- ================================================== -->
-    <!-- 3. ASYNC FILE APPENDER                              -->
+    <!-- 3. ASYNC FILE APPENDER (HIGH-THROUGHPUT)           -->
     <!-- ================================================== -->
 
     <appender name="ASYNC_FILE"
               class="ch.qos.logback.classic.AsyncAppender">
 
-        <appender-ref ref="FILE_SYNC"/>
+        <appender-ref ref="FILE_ECS"/>
 
         <!-- Buffer log events to keep file I/O off request threads -->
         <queueSize>8192</queueSize>
@@ -68,41 +75,61 @@
         <!-- Never block application threads when queue is full -->
         <neverBlock>true</neverBlock>
 
-        <!-- Give the worker time to flush on application shutdown -->
+        <!-- Give the worker time to flush on graceful shutdown -->
         <maxFlushTime>10000</maxFlushTime>
 
     </appender>
 
     <!-- ================================================== -->
-    <!-- 4. CONSOLE APPENDER                                -->
+    <!-- 4. CONSOLE APPENDERS (DEV & DEBUG)                 -->
     <!-- ================================================== -->
 
-    <appender name="CONSOLE"
+    <appender name="CONSOLE_TEXT"
               class="ch.qos.logback.core.ConsoleAppender">
-
         <encoder>
-            <pattern>${LOG_PATTERN}</pattern>
-            <charset>UTF-8</charset>
+            <pattern>${DEV_CONSOLE_PATTERN}</pattern>
+            <charset>${CONSOLE_LOG_CHARSET}</charset>
         </encoder>
+    </appender>
 
+    <appender name="CONSOLE_ECS"
+              class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+            <format>ecs</format>
+            <charset>${CONSOLE_LOG_CHARSET}</charset>
+        </encoder>
     </appender>
 
     <!-- ================================================== -->
-    <!-- 5. ENVIRONMENT PROFILES                             -->
+    <!-- 5. ENVIRONMENT PROFILES                            -->
     <!-- ================================================== -->
 
-    <!-- Development: Console + asynchronous file -->
+    <!-- Development / default: Readable console + async ECS NDJSON file -->
     <springProfile name="dev,default">
         <root level="INFO">
-            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="CONSOLE_TEXT"/>
             <appender-ref ref="ASYNC_FILE"/>
         </root>
     </springProfile>
 
-    <!-- Production / load testing: asynchronous file only -->
+    <!-- Local ECS console inspection profile (e.g. SPRING_PROFILES_ACTIVE=dev-ecs) -->
+    <springProfile name="dev-ecs">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_ECS"/>
+        </root>
+    </springProfile>
+
+    <!-- Production / load testing: Async ECS NDJSON file only (zero stdout overhead) -->
     <springProfile name="prod">
         <root level="INFO">
             <appender-ref ref="ASYNC_FILE"/>
+        </root>
+    </springProfile>
+
+    <!-- Automated tests: Console only (no stray log files created on disk) -->
+    <springProfile name="test">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_TEXT"/>
         </root>
     </springProfile>
 

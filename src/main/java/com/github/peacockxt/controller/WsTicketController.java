@@ -1,6 +1,9 @@
 package com.github.peacockxt.controller;
 
 import com.github.peacockxt.infrastructure.cache.TicketRedisStore;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Field;
+import com.github.peacockxt.infrastructure.constants.LoggingStandard.Outcome;
 import com.github.peacockxt.infrastructure.constants.RedisKey;
 import com.github.peacockxt.security.guard.AccessGuard;
 import lombok.RequiredArgsConstructor;
@@ -33,10 +36,16 @@ public class WsTicketController {
         String ticket = UUID.randomUUID().toString();
         ticketRedisStore.saveWsTicket(ticket, userId);
 
-        log.debug("Issued WS ticket for userId={}", userId);
+        long expiresInSeconds = RedisKey.WS_TICKET.getTtl().toSeconds();
+        if (log.isDebugEnabled()) {
+            LoggingStandard.TICKET_WS_ISSUED
+                    .apply(log.atDebug(), Outcome.SUCCESS)
+                    .addKeyValue(Field.LABEL_TTL_SECONDS, expiresInSeconds)
+                    .log("Issued WebSocket handshake ticket");
+        }
 
         return ResponseEntity.ok(
-                new WsTicketResponse(ticket, RedisKey.WS_TICKET.getTtl().toSeconds())
+                new WsTicketResponse(ticket, expiresInSeconds)
         );
     }
 }
